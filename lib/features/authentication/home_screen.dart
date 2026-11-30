@@ -5886,13 +5886,17 @@ class _CalendarPageState extends State<_CalendarPage> {
     // Modulo seven changes this to Sunday = 0.
     final int leadingDays = firstDay.weekday % 7;
 
-    final DateTime calendarStart = firstDay.subtract(
-      Duration(days: leadingDays),
-    );
+    final int daysInMonth = DateTime(firstDay.year, firstDay.month + 1, 0).day;
+    final int cellCount = ((leadingDays + daysInMonth + 6) ~/ 7) * 7;
 
     return List<DateTime>.generate(
-      ((leadingDays + DateTime(_displayedMonth.year, _displayedMonth.month + 1, 0).day + 6) ~/ 7) * 7,
-      (int index) => calendarStart.add(Duration(days: index)),
+      cellCount,
+      // Use calendar dates so clock changes cannot shift the weekday columns.
+      (int index) => DateTime(
+        firstDay.year,
+        firstDay.month,
+        1 - leadingDays + index,
+      ),
       growable: false,
     );
   }
