@@ -3,11 +3,15 @@
 
 const rosterBuild = '__ROSTER_BUILD__';
 const isRosterRelease = /^[a-f0-9]{40}$/.test(rosterBuild);
+const launchParams = new URL(window.location.href).searchParams;
+const retry = launchParams.get('retry');
 
 if (isRosterRelease) {
   for (const build of _flutter.buildConfig.builds) {
     if (build.mainJsPath === 'main.dart.js') {
-      build.mainJsPath = 'main.dart.js?rb-build=' + rosterBuild;
+      const assetParams = new URLSearchParams({ 'rb-build': rosterBuild });
+      if (retry) assetParams.set('rb-retry', retry);
+      build.mainJsPath = 'main.dart.js?' + assetParams;
     }
   }
 }
@@ -31,11 +35,35 @@ async function retireLegacyWorker() {
 void retireLegacyWorker();
 
 async function startRosterBuddy() {
-  try {
-    await _flutter.loader.load();
-  } catch (error) {
+  const showStage = (stage) => window.dispatchEvent(
+    new CustomEvent('roster-startup-stage', { detail: stage }),
+  );
+  const showError = (error) => {
     console.error('Roster Buddy could not start', error);
     window.dispatchEvent(new Event('roster-startup-error'));
+  };
+  const config = {};
+  if (launchParams.get('renderer') === 'cdn') {
+    config.canvasKitBaseUrl = 'https://www.gstatic.com/flutter-canvaskit/' +
+      _flutter.buildConfig.engineRevision + '/';
+  }
+  try {
+    showStage('Downloading the app');
+    await _flutter.loader.load({
+      config,
+      onEntrypointLoaded: async (initializer) => {
+        try {
+          showStage('Starting the display');
+          const runner = await initializer.initializeEngine(config);
+          showStage('Opening Roster Buddy');
+          await runner.runApp();
+        } catch (error) {
+          showError(error);
+        }
+      },
+    });
+  } catch (error) {
+    showError(error);
   }
 }
 void startRosterBuddy();

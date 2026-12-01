@@ -139,6 +139,8 @@ jobs:
             await retry.click();
             const loaded = await mainResponse;
             assert.equal(new URL(loaded.url()).searchParams.get('rb-build'), process.env.GITHUB_SHA);
+            assert.equal(new URL(loaded.url()).searchParams.get('rb-retry'), new URL(page.url()).searchParams.get('retry'));
+            assert.ok(new URL(loaded.url()).searchParams.get('rb-retry'));
             assert.equal(new URL(page.url()).searchParams.get('notifications'), '1');
             await page.locator('#roster-startup').waitFor({ state: 'detached', timeout: 45000 });
             await page.locator('flutter-view').waitFor({ state: 'attached' });

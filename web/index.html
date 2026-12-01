@@ -17,6 +17,7 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Your roster, leave and shift swaps in one place.">
 
@@ -63,26 +64,47 @@
   <div id="roster-startup">
     <p id="roster-startup-message" role="status">Loading Roster Buddy…</p>
     <button type="button" id="roster-startup-retry" hidden>Retry</button>
+    <button type="button" id="roster-startup-alternate" hidden>Try alternate loading mode</button>
   </div>
   <script>
     (() => {
       const startup = document.getElementById('roster-startup');
       const message = document.getElementById('roster-startup-message');
       const retry = document.getElementById('roster-startup-retry');
+      const alternate = document.getElementById('roster-startup-alternate');
+      let stage = 'Loading the startup page';
       const showFailure = () => {
-        message.textContent = 'Roster Buddy is taking longer than expected to load.';
+        message.textContent = stage + ' is taking longer than expected.';
         retry.hidden = false;
+        alternate.hidden = false;
       };
-      const timeout = window.setTimeout(showFailure, 20000);
+      const timeout = window.setTimeout(showFailure, 12000);
 
-      retry.addEventListener('click', () => {
+      const reload = (switchRenderer) => {
         const next = new URL(window.location.href);
+        if (switchRenderer) {
+          if (next.searchParams.get('renderer') === 'cdn') {
+            next.searchParams.delete('renderer');
+          } else {
+            next.searchParams.set('renderer', 'cdn');
+          }
+        }
         next.searchParams.set('retry', Date.now().toString());
         window.location.replace(next);
+      };
+      retry.addEventListener('click', () => reload(false));
+      alternate.addEventListener('click', () => reload(true));
+      window.addEventListener('roster-startup-stage', event => {
+        stage = event.detail;
+        if (retry.hidden) message.textContent = stage + '…';
       });
       window.addEventListener('roster-startup-error', showFailure);
       window.addEventListener('error', event => {
-        if (event.target.id === 'roster-bootstrap') showFailure();
+        const script = event.target;
+        if (script.id === 'roster-bootstrap' ||
+            (script instanceof HTMLScriptElement && new URL(script.src).pathname.endsWith('/main.dart.js'))) {
+          showFailure();
+        }
       }, true);
       window.addEventListener('flutter-first-frame', () => {
         window.clearTimeout(timeout);
