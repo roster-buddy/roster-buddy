@@ -65,7 +65,7 @@ jobs:
 
       - name: Build web app
         run: >-
-          flutter build web --release --base-href "/roster-buddy/" --no-wasm-dry-run
+          flutter build web --release --base-href "/roster-buddy/" --no-wasm-dry-run --no-web-resources-cdn
           --build-number "${{ github.run_number }}"
           --dart-define=APP_BUILD_NUMBER=${{ github.run_number }}.${{ github.run_attempt }}
           --dart-define=APP_BUILD_REVISION=${{ github.sha }}
@@ -77,23 +77,75 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
+          from shutil import copyfile
+
           root = Path('build/web')
           version = os.environ['ROSTER_BUILD_ID']
-          bootstrap = (root / 'flutter_bootstrap.js').read_text()
-          assert '__ROSTER_BUILD__' in bootstrap
-          versioned_bootstrap = f'flutter_bootstrap.{version}.js'
-          (root / versioned_bootstrap).write_text(bootstrap.replace('__ROSTER_BUILD__', version))
-          (root / f'main.{version}.dart.js').write_bytes((root / 'main.dart.js').read_bytes())
-          index = (root / 'index.html').read_text().replace('src="flutter_bootstrap.js"', f'src="{versioned_bootstrap}"')
-          assert versioned_bootstrap in index
-          scanner = f'roster_scanner.{version}.mjs'
-          (root / scanner).write_bytes((root / 'roster_scanner.mjs').read_bytes())
-          index = index.replace('src="roster_scanner.mjs"', f'src="{scanner}"')
-          push = f'roster_push.{version}.mjs'
-          (root / push).write_bytes((root / 'roster_push.mjs').read_bytes())
-          index = index.replace('src="roster_push.mjs"', f'src="{push}"')
-          (root / 'index.html').write_text(index)
+          bootstrap = root / 'flutter_bootstrap.js'
+          source = bootstrap.read_text()
+          assert '__ROSTER_BUILD__' in source
+          bootstrap.write_text(source.replace('__ROSTER_BUILD__', version))
+
+          index_file = root / 'index.html'
+          index = index_file.read_text()
+          entry_scripts = ('flutter_bootstrap.js', 'roster_scanner.mjs', 'roster_push.mjs')
+          for name in entry_scripts:
+              reference = f'src="{name}"'
+              assert reference in index
+              index = index.replace(reference, f'src="{name}?rb-build={version}"')
+          index_file.write_text(index)
+
+          # Serve cached launch pages from the two releases that preceded this fix.
+          legacy_releases = (
+              '83448e9fc8f9b924759f36bc089c6f4a263d4dd7',
+              '5cb5fd6bdde9fd2e0e972f522b443fae0afbbc0e',
+          )
+          for release in legacy_releases:
+              for name in (*entry_scripts, 'main.dart.js'):
+                  stem, extension = name.split('.', 1)
+                  copyfile(root / name, root / f'{stem}.{release}.{extension}')
           PY
+
+      - name: Verify web startup in WebKit
+        timeout-minutes: 3
+        run: |
+          web_root=$(mktemp -d)
+          ln -s "$PWD/build/web" "$web_root/roster-buddy"
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory "$web_root" &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/roster-buddy/ >/dev/null
+          cd browser-scanner
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { devices, webkit } from 'playwright';
+
+          const browser = await webkit.launch();
+          try {
+            const page = await browser.newPage(devices['iPhone 13']);
+            const base = 'http://127.0.0.1:8765/roster-buddy/';
+            page.on('pageerror', error => console.error(error));
+            await page.addInitScript(() => {
+              navigator.serviceWorker.getRegistrations = () => new Promise(() => {});
+            });
+            const mainScript = url => url.pathname.endsWith('/main.dart.js');
+            await page.route(mainScript, route => route.abort());
+            await page.goto(base + '?notifications=1', { waitUntil: 'domcontentloaded' });
+            const retry = page.getByRole('button', { name: 'Retry', exact: true });
+            await retry.waitFor({ timeout: 30000 });
+            await page.unroute(mainScript);
+            const mainResponse = page.waitForResponse(response =>
+              mainScript(new URL(response.url())) && response.ok());
+            await retry.click();
+            const loaded = await mainResponse;
+            assert.equal(new URL(loaded.url()).searchParams.get('rb-build'), process.env.GITHUB_SHA);
+            assert.equal(new URL(page.url()).searchParams.get('notifications'), '1');
+            await page.locator('#roster-startup').waitFor({ state: 'detached', timeout: 45000 });
+            await page.locator('flutter-view').waitFor({ state: 'attached' });
+          } finally {
+            await browser.close();
+          }
+          JS
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

@@ -25,6 +25,23 @@
   <meta name="theme-color" content="#09131f" media="(prefers-color-scheme: dark)">
   <style>
     html, body { background-color: #f4f7fa; }
+    #roster-startup {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: grid;
+      place-content: center;
+      padding: 24px;
+      color: CanvasText;
+      font: 16px system-ui, sans-serif;
+      text-align: center;
+    }
+    #roster-startup-retry {
+      justify-self: center;
+      min-height: 44px;
+      padding: 8px 20px;
+      font: inherit;
+    }
     @media (prefers-color-scheme: dark) {
       html, body { background-color: #09131f; }
     }
@@ -43,6 +60,36 @@
   <link rel="manifest" href="manifest.json?v=train-1">
 </head>
 <body>
+  <div id="roster-startup">
+    <p id="roster-startup-message" role="status">Loading Roster Buddy…</p>
+    <button type="button" id="roster-startup-retry" hidden>Retry</button>
+  </div>
+  <script>
+    (() => {
+      const startup = document.getElementById('roster-startup');
+      const message = document.getElementById('roster-startup-message');
+      const retry = document.getElementById('roster-startup-retry');
+      const showFailure = () => {
+        message.textContent = 'Roster Buddy is taking longer than expected to load.';
+        retry.hidden = false;
+      };
+      const timeout = window.setTimeout(showFailure, 20000);
+
+      retry.addEventListener('click', () => {
+        const next = new URL(window.location.href);
+        next.searchParams.set('retry', Date.now().toString());
+        window.location.replace(next);
+      });
+      window.addEventListener('roster-startup-error', showFailure);
+      window.addEventListener('error', event => {
+        if (event.target.id === 'roster-bootstrap') showFailure();
+      }, true);
+      window.addEventListener('flutter-first-frame', () => {
+        window.clearTimeout(timeout);
+        startup.remove();
+      }, { once: true });
+    })();
+  </script>
   <style>
     #roster-note-editor {
       box-sizing: border-box;
@@ -173,6 +220,6 @@
   -->
   <script type="module" src="roster_scanner.mjs"></script>
   <script type="module" src="roster_push.mjs"></script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script id="roster-bootstrap" src="flutter_bootstrap.js" async></script>
 </body>
 </html>
