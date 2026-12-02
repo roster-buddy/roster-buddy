@@ -76,6 +76,23 @@ void main() {
     },
   );
 
+  test('rest-day pay excludes scheduled and in-progress overnight turns', () {
+    final planned = calculatePayTurn(
+      duty(date, '18:00', '01:00'),
+      Duty(
+        date: date,
+        source: RosterSource.baseRoster,
+        dutyType: DutyType.restDay,
+      ),
+      null,
+      rates,
+    );
+    expect(planned.restDay, true);
+    expect(planned.isPayableAt(DateTime(2026, 10, 26, 12)), false);
+    expect(planned.isPayableAt(DateTime(2026, 10, 27, 0, 59)), false);
+    expect(planned.isPayableAt(DateTime(2026, 10, 27, 1)), true);
+  });
+
   test('overtime minutes, flat turn payments and taxable pay reconcile', () {
     final examples = [
       (6, '12:00', '20:45', '20:50'),

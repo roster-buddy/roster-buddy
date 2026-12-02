@@ -96,6 +96,32 @@ class PayTurn {
   final bool sunday;
   final double amount;
   final int overtimeMinutes;
+
+  bool isPayableAt(DateTime now) {
+    if (!restDay && !sunday) return true;
+
+    final date = duty.date;
+    final start = _timeMinutes(duty.bookOn);
+    final end = _timeMinutes(duty.bookOff);
+    if (start == null || end == null || start == end) {
+      // Preserve the existing Sunday fallback for historical untimed duties.
+      return sunday &&
+          DateTime(
+            date.year,
+            date.month,
+            date.day,
+          ).isBefore(DateTime(now.year, now.month, now.day));
+    }
+
+    final bookOff = DateTime(
+      date.year,
+      date.month,
+      date.day + (end < start ? 1 : 0),
+      end ~/ 60,
+      end % 60,
+    );
+    return !now.isBefore(bookOff);
+  }
 }
 
 int? _timeMinutes(String? time) {
