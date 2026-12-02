@@ -91,6 +91,36 @@ void main() {
     },
   );
 
+  test('rest-day flat pay and overtime are calculated independently', () {
+    final date = DateTime(2026, 11, 2);
+    final restDay = Duty(date: date, source: RosterSource.baseRoster,
+      dutyType: DutyType.restDay);
+    final booked = duty(date, '15:00', '01:00', source: RosterSource.fortyEightHour);
+    final actual = duty(date, '15:00', '01:30');
+    final turn = calculatePayTurn(actual, restDay, booked, rates);
+    final estimate = PayEstimate(PayPeriod.containing(date), [turn],
+      5000, 0, 0, 0, 0, '1257L');
+    expect(turn.restDay, isTrue);
+    expect(turn.flatPay, rates.restDay);
+    expect(turn.overtimeMinutes, 30);
+    expect(estimate.flatPayFor(estimate.restDays), rates.restDay);
+    expect(estimate.overtimePay, rates.overtime / 2);
+    expect(estimate.gross, 5000 + rates.restDay + rates.overtime / 2);
+
+    final shortBooking = duty(date, '15:00', '16:00', source: RosterSource.sevenDay);
+    expect(calculatePayTurn(shortBooking, restDay, shortBooking, rates).amount,
+      rates.restDay);
+    expect(calculatePayTurn(actual, restDay, null, rates).overtimeMinutes, 0);
+    final earlyFinish = duty(date, '15:00', '00:45');
+    expect(calculatePayTurn(earlyFinish, restDay, booked, rates).amount,
+      rates.restDay);
+
+    final edited = PayEstimate(PayPeriod.containing(date), [turn],
+      5000, 0, 0, 0, 0, '1257L',
+      manualOvertimeMinutes: 0, manualOvertimeRate: rates.overtime);
+    expect(edited.gross, 5000 + rates.restDay);
+  });
+
   test('rest-day pay excludes scheduled and in-progress overnight turns', () {
     final planned = calculatePayTurn(
       duty(date, '18:00', '01:00'),
@@ -159,7 +189,7 @@ void main() {
       '1257L',
     );
     expect(turns.fold<int>(0, (sum, item) => sum + item.overtimeMinutes), 316);
-    expect(payMoney(estimate.total(estimate.overtime)), '£316.00');
+    expect(payMoney(estimate.overtimePay), '£316.00');
     expect(estimate.restDays.length, 3);
     expect(estimate.sundays.length, 1);
     expect(payMoney(estimate.taxable), '£7,026.00');

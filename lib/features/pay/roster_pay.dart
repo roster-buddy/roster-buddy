@@ -95,7 +95,8 @@ class PayTurn {
     required this.finalMinutes,
     required this.restDay,
     required this.sunday,
-    required this.amount,
+    required this.flatPay,
+    required this.overtimePay,
     required this.overtimeMinutes,
   });
 
@@ -105,7 +106,9 @@ class PayTurn {
   final int? finalMinutes;
   final bool restDay;
   final bool sunday;
-  final double amount;
+  final double flatPay;
+  final double overtimePay;
+  double get amount => flatPay + overtimePay;
   final int overtimeMinutes;
 
   bool isPayableAt(DateTime now) {
@@ -170,27 +173,28 @@ PayTurn calculatePayTurn(
   final spare =
       const {'SP', 'SPARE'}.contains(base?.turnNumber?.trim().toUpperCase()) ||
       const {'SP', 'SPARE'}.contains(base?.amendmentCode?.trim().toUpperCase());
-  final baseline = spare
+  final bookedDuty = restDay
+      ? (allocation?.dutyType.countsAsWorking == true ? allocation : null)
+      : allocation ?? base;
+  final allocated = dutyMinutes(bookedDuty);
+  final baseline = !restDay && spare
       ? dutyMinutes(base, preferRostered: true)
-      : dutyMinutes(allocation ?? base);
+      : allocated;
   final actual = dutyMinutes(duty);
   final overtime =
-      working && !sunday && !restDay && baseline != null && actual != null
+      working && !sunday && baseline != null && actual != null
       ? math.max(0, actual - baseline)
       : 0;
 
   return PayTurn(
     duty: duty,
     baselineMinutes: baseline,
-    allocatedMinutes: dutyMinutes(allocation ?? base),
+    allocatedMinutes: allocated,
     finalMinutes: actual,
     restDay: restDay,
     sunday: sunday,
-    amount: sunday
-        ? rates.sunday
-        : restDay
-        ? rates.restDay
-        : overtime * rates.overtime / 60,
+    flatPay: sunday ? rates.sunday : restDay ? rates.restDay : 0,
+    overtimePay: overtime * rates.overtime / 60,
     overtimeMinutes: overtime,
   );
 }
@@ -233,17 +237,16 @@ class PayEstimate {
   List<PayTurn> get sundays => turns.where((turn) => turn.sunday).toList();
   List<PayTurn> get overtime =>
       turns.where((turn) => turn.overtimeMinutes > 0).toList();
-  double total(Iterable<PayTurn> turns) =>
-      turns.fold(0.0, (sum, turn) => sum + turn.amount);
+  double flatPayFor(Iterable<PayTurn> turns) =>
+      turns.fold(0.0, (sum, turn) => sum + turn.flatPay);
   int get overtimeMinutes => manualOvertimeMinutes ??
       overtime.fold<int>(0, (sum, turn) => sum + turn.overtimeMinutes);
 
   double get overtimePay => manualOvertimeMinutes == null
-      ? total(overtime)
+      ? overtime.fold(0.0, (sum, turn) => sum + turn.overtimePay)
       : overtimeMinutes * manualOvertimeRate / 60;
 
-  double get gross => basic + safetyBrief + overtimePay +
-      total(turns.where((turn) => turn.overtimeMinutes == 0));
+  double get gross => basic + safetyBrief + overtimePay + flatPayFor(turns);
   double get taxable => math.max(0.0, gross - brass - pension);
 
   bool get supportsNet =>
