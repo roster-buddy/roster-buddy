@@ -6,6 +6,22 @@ import 'package:roster_buddy/core/models/roster_source.dart';
 import 'package:roster_buddy/features/authentication/home_screen.dart';
 
 void main() {
+
+  test('Sunday availability distinguishes booked duties from rest days', () {
+    final sunday = DateTime(2026, 12, 6);
+    final booked = Duty(date: sunday, source: RosterSource.baseRoster,
+        dutyType: DutyType.working, turnNumber: '215');
+    final unavailable = Duty(date: sunday, source: RosterSource.annualLeave,
+        dutyType: DutyType.unavailable, rawText: 'permanent_sunday_unavailable');
+    final amendedRest = Duty(date: sunday, source: RosterSource.sevenDay,
+        dutyType: DutyType.restDay);
+    expect(sundayAvailabilityNeedsRdw([booked, unavailable]), isFalse);
+    expect(sundayPublishedDuty([booked, unavailable]), booked);
+    expect(sundayAvailabilityNeedsRdw([booked, unavailable, amendedRest]), isTrue);
+    expect(sundayPublishedDuty([booked, unavailable, amendedRest]), amendedRest);
+    expect(sundayAvailabilityNeedsRdw([amendedRest]), isTrue);
+  });
+
   testWidgets('Edit times opens numeric input with Finish selected first',
       (tester) async {
     final today = DateTime.now();

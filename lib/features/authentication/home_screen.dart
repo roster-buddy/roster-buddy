@@ -85,6 +85,13 @@ Future<void> _completeRdwRequest(DateTime date) async {
 }
 
 Future<bool> _removeRdwRequest(BuildContext context, DateTime date) async {
+  if (date.weekday == DateTime.sunday) {
+    final state = await _sundayState(date);
+    if (state.available && context.mounted) {
+      return _restoreSundayAvailability(context, date);
+    }
+    if (!context.mounted) return false;
+  }
   final confirmed = await showRosterDecisionSheet<bool>(
     context: context,
     builder: (dialogContext) => RosterDecisionSheet(
@@ -117,6 +124,173 @@ Uri _rosterBuddyMailUri({required String subject, required String body}) {
     '?subject=${Uri.encodeComponent(subject)}'
     '&body=${Uri.encodeComponent(body)}',
   );
+}
+
+
+Duty? sundayPublishedDuty(Iterable<Duty> duties) => DutyResolver().resolve(
+  duties.where((duty) => duty.source != RosterSource.annualLeave &&
+      duty.source != RosterSource.manual),
+);
+
+bool sundayAvailabilityNeedsRdw(Iterable<Duty> duties) =>
+    sundayPublishedDuty(duties)?.dutyType.countsAsWorking != true;
+
+bool _canOfferSundayAvailability(Duty? duty) =>
+    duty?.date.weekday == DateTime.sunday &&
+    duty?.dutyType == DutyType.unavailable &&
+    (duty?.rawText == 'permanent_sunday_unavailable' ||
+        duty?.rawText == 'post_block_sunday');
+
+typedef _SundayAvailabilityState = ({bool available, bool pending, bool approved});
+
+Future<_SundayAvailabilityState> _sundayState(DateTime date) async {
+  if (date.weekday != DateTime.sunday ||
+      !await SundayAvailabilityService().isSundayExplicitlyAvailable(date)) {
+    return (available: false, pending: false, approved: false);
+  }
+  final requests = (await ShiftSwapService().getRequests()).where((request) =>
+      _isRdwRequest(request) && DateUtils.isSameDay(request.originalDate, date));
+  return (
+    available: true,
+    pending: requests.any((request) => request.status == ShiftSwapStatus.pending),
+    approved: requests.any((request) => request.status == ShiftSwapStatus.approved),
+  );
+}
+
+Future<bool> _makeSundayAvailableAndNotify(BuildContext context, DateTime date) async {
+  final duties = await DutyResolver().getDutiesForDate(date);
+  if (!_canOfferSundayAvailability(DutyResolver().resolve(duties))) {
+    throw StateError('This Sunday is no longer unavailable. Refresh the roster.');
+  }
+  final booked = sundayPublishedDuty(duties);
+  final needsRdw = sundayAvailabilityNeedsRdw(duties);
+  final client = Supabase.instance.client;
+  final user = client.auth.currentUser;
+  if (user == null) throw StateError('Sign in to change Sunday availability.');
+  final profile = await client.from('driver_profiles')
+      .select('display_name, depot, payroll_number')
+      .eq('user_id', user.id).maybeSingle();
+  final metadata = user.userMetadata;
+  final profileName = (profile?['display_name'] ?? '').toString().trim();
+  final registrationName = [metadata?['first_name'], metadata?['last_name']]
+      .whereType<String>().map((name) => name.trim())
+      .where((name) => name.isNotEmpty).join(' ');
+  final name = profileName.isEmpty ? registrationName : profileName;
+  final payroll = (profile?['payroll_number'] ?? metadata?['payroll_number'] ?? '')
+      .toString().trim();
+  final depot = (profile?['depot'] ?? metadata?['depot'] ?? '').toString().trim();
+  final depotCode = depot.isEmpty || depot.toLowerCase() == 'wolverhampton'
+      ? 'WVH' : depot.toUpperCase();
+  final details = [
+    await driverNumberEmailLine(),
+    if (payroll.isNotEmpty) 'Payroll Number: $payroll',
+    if (depot.isNotEmpty) depot,
+  ];
+  final subject = [
+    if (name.isNotEmpty) name,
+    if (payroll.isNotEmpty) payroll,
+    depotCode,
+    needsRdw ? 'RDW Request' : 'Sunday Availability',
+  ].join(' ');
+  final turn = booked?.turnNumber?.trim();
+  final body = [
+    if (needsRdw)
+      'Please can I apply for rest day work on Sunday ${displayDate(date)}.'
+    else
+      'Please note that I am available to work my booked Sunday duty on ${displayDate(date)}.',
+    if (!needsRdw && turn != null && turn.isNotEmpty) 'Turn: $turn',
+    if (!needsRdw && booked?.bookOn != null && booked?.bookOff != null)
+      '${booked!.bookOn}–${booked!.bookOff}',
+    '',
+    ...details,
+  ].join('\n');
+  if (!context.mounted) return false;
+  final choice = await showRosterDecisionSheet<String>(
+    context: context,
+    builder: (dialogContext) => RosterDecisionSheet(
+      title: const Text('Make myself available?'),
+      content: Text(needsRdw
+          ? 'Sunday ${displayDate(date)} is a rest day. Open an email to Rosters and track the RDW request pending approval?'
+          : 'Confirm availability for your booked Sunday duty on ${displayDate(date)}. An email will open for Rosters; no RDW request is needed.'),
+      actions: [
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancel'),
+        ),
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(dialogContext, 'sent'),
+          child: const Text('Already emailed Rosters'),
+        ),
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(dialogContext, 'email'),
+          child: const Text('Open email'),
+        ),
+      ],
+    ),
+  );
+  if (choice == null || !context.mounted) return false;
+  if (choice == 'email') {
+    final opened = await launchUrl(_rosterBuddyMailUri(subject: subject, body: body),
+        mode: LaunchMode.platformDefault, webOnlyWindowName: '_self');
+    if (!opened) throw StateError('Could not open the email app. Availability was not changed.');
+  }
+  String? createdRequestId;
+  if (needsRdw) {
+    final requests = await ShiftSwapService().getRequests();
+    if (!requests.any((request) => _isRdwRequest(request) &&
+        request.status == ShiftSwapStatus.pending &&
+        DateUtils.isSameDay(request.originalDate, date))) {
+      final dateKey = DateTime(date.year, date.month, date.day).toIso8601String().split('T').first;
+      final row = await client.from('shift_swaps').insert({
+        'user_id': user.id,
+        'original_date': dateKey,
+        'requested_date': dateKey,
+        'status': 'pending',
+        'notes': '$_rdwRequestType\nCREATED_AT=${DateTime.now().toUtc().toIso8601String()}\nSUNDAY_AVAILABILITY=true',
+      }).select('id').single();
+      createdRequestId = row['id'].toString();
+    }
+  }
+  try {
+    await SundayAvailabilityService().makeSundayAvailable(date);
+  } catch (_) {
+    if (createdRequestId != null) {
+      await ShiftSwapService().cancelRequest(requestId: createdRequestId);
+    }
+    rethrow;
+  }
+  return true;
+}
+
+Future<bool> _restoreSundayAvailability(BuildContext context, DateTime date) async {
+  final state = await _sundayState(date);
+  if (!state.available) return false;
+  if (state.approved) {
+    throw StateError('Sunday work has already been approved. Contact Rosters before changing it.');
+  }
+  if (!context.mounted) return false;
+  final confirmed = await showRosterDecisionSheet<bool>(
+    context: context,
+    builder: (dialogContext) => RosterDecisionSheet(
+      title: const Text('Make myself unavailable?'),
+      content: Text('Restore your normal Sunday availability for ${displayDate(date)} only. '
+          '${state.pending ? 'The pending RDW request will also be removed. ' : ''}'
+          'If you sent an email to Rosters, contact them to withdraw your availability.'),
+      actions: [
+        CupertinoDialogAction(onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel')),
+        CupertinoDialogAction(isDestructiveAction: true,
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Make myself unavailable')),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+  final latest = await _sundayState(date);
+  if (latest.approved) throw StateError('Sunday work has already been approved. Contact Rosters.');
+  if (latest.pending) await _updateRdwRequestStatus(date, 'cancelled');
+  await SundayAvailabilityService().removeSundayAvailabilityOverride(date);
+  return true;
 }
 
 Future<bool> _openAnnualLeaveRequestCancellationEmail({
@@ -5679,8 +5853,6 @@ class _CalendarPageState extends State<_CalendarPage> {
   final ShiftSwapService _shiftSwapService = ShiftSwapService();
   final JobCardService _jobCardService = JobCardService();
   final AnnualLeaveService _annualLeaveService = AnnualLeaveService();
-  final SundayAvailabilityService _sundayAvailabilityService =
-      SundayAvailabilityService();
   final PersonalDayNoteService _personalDayNoteService =
       PersonalDayNoteService();
 
@@ -8696,7 +8868,7 @@ class _CalendarPageState extends State<_CalendarPage> {
           return;
         }
 
-        _makeSundayAvailable(date: date);
+        await _makeSundayAvailable(date: date);
         return;
     }
   }
@@ -9904,20 +10076,13 @@ class _CalendarPageState extends State<_CalendarPage> {
     );
   }
 
-  bool _isPermanentlyUnavailableSunday(Duty? duty) {
-    if (duty == null) {
-      return false;
-    }
-
-    return duty.date.weekday == DateTime.sunday &&
-        duty.dutyType == DutyType.unavailable &&
-        duty.rawText == 'permanent_sunday_unavailable';
-  }
+  bool _isPermanentlyUnavailableSunday(Duty? duty) =>
+      _canOfferSundayAvailability(duty);
 
   Future<void> _makeSundayAvailable({required DateTime date}) async {
     try {
-      await _sundayAvailabilityService.makeSundayAvailable(date);
-
+      if (!await _makeSundayAvailableAndNotify(context, date) || !mounted) return;
+      widget.onRosterChanged();
       await _loadMonth();
 
       if (!mounted) {
@@ -11538,34 +11703,42 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
   Duty? get duty => widget.duty;
   DateTime get date => widget.date;
   bool get annualLeave => widget.annualLeave;
-  bool get _canMakeAvailable =>
-      !annualLeave &&
-      duty?.dutyType == DutyType.unavailable &&
-      date.weekday == DateTime.sunday &&
-      (duty?.rawText == 'permanent_sunday_unavailable' ||
-          duty?.rawText == 'post_block_sunday');
+  bool get _canMakeAvailable => !annualLeave && _canOfferSundayAvailability(duty);
+  late final Future<_SundayAvailabilityState> _availabilityState = _sundayState(date);
 
   late final Future<Duty?> _rosteredShift = DutyResolver()
       .getDutiesForDate(date)
-      .then((duties) => duties.where((duty) => duty.dutyType.countsAsWorking).firstOrNull);
+      .then((duties) {
+        final published = sundayPublishedDuty(duties);
+        return published?.dutyType.countsAsWorking == true ? published : null;
+      });
 
   bool _savingAvailability = false;
 
-  Future<void> _makeAvailable() async {
+  Future<void> _changeAvailability({bool restore = false}) async {
+    if (_savingAvailability) return;
     setState(() => _savingAvailability = true);
     try {
-      await SundayAvailabilityService().makeSundayAvailable(date);
+      final changed = restore
+          ? await _restoreSundayAvailability(context, date)
+          : await _makeSundayAvailableAndNotify(context, date);
       if (!mounted) return;
+      if (!changed) {
+        setState(() => _savingAvailability = false);
+        return;
+      }
       widget.onChanged();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sunday availability updated.')),
+        SnackBar(content: Text(restore
+            ? 'Sunday availability restored.' : 'Sunday availability updated.')),
       );
       Navigator.of(context).pop();
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       setState(() => _savingAvailability = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not update Sunday availability. Please retry.')),
+        SnackBar(content: Text(error is StateError ? error.message.toString()
+            : 'Could not update Sunday availability. Please retry.')),
       );
     }
   }
@@ -11750,7 +11923,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
             if (shift == null) {
               return Text(snapshot.connectionState == ConnectionState.waiting
                   ? 'Loading rostered shift…'
-                  : 'Rostered shift details unavailable');
+                  : 'No booked shift on the current roster');
             }
             final turn = shift.turnNumber?.trim();
             return ListTile(
@@ -11764,12 +11937,38 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
         ),
         const SizedBox(height: 8),
         FilledButton.icon(
-          onPressed: _savingAvailability ? null : _makeAvailable,
+          onPressed: _savingAvailability ? null : () => _changeAvailability(),
           icon: const Icon(Icons.check_circle_outline),
           label: const Text('Make myself available'),
         ),
         const SizedBox(height: 12),
       ],
+      if (!onLeave && !_canMakeAvailable && date.weekday == DateTime.sunday &&
+          (duty?.dutyType == DutyType.restDay || duty?.dutyType.countsAsWorking == true))
+        FutureBuilder<_SundayAvailabilityState>(
+          future: _availabilityState,
+          builder: (context, snapshot) {
+            final state = snapshot.data;
+            if (state == null || !state.available || state.approved) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (state.pending) const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.schedule_outlined),
+                  title: Text('Sunday RDW request pending approval'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _savingAvailability ? null : () => _changeAvailability(restore: true),
+                  icon: const Icon(Icons.block_outlined),
+                  label: const Text('Make myself unavailable'),
+                ),
+              ]),
+            );
+          },
+        ),
       if (needsReview) Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Semantics(
