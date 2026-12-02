@@ -88,8 +88,8 @@ class PayStore {
       final key = day.toIso8601String().substring(0, 10);
       final duty = duties[key];
       if (duty == null || !duty.dutyType.countsAsWorking) continue;
-      if (day.weekday == DateTime.sunday && !hasFinished(duty, now)) continue;
-      turns.add(calculatePayTurn(duty, base[key], allocated[key], rates));
+      final turn = calculatePayTurn(duty, base[key], allocated[key], rates);
+      if (turn.isPayableAt(now)) turns.add(turn);
     }
     final deductions = rateFor(period.end);
     return PayEstimate(
@@ -101,23 +101,6 @@ class PayStore {
       deductions.other,
       deductions.safetyBrief,
       deductions.taxCode,
-    );
-  }
-
-  static bool hasFinished(Duty duty, DateTime now) {
-    final date = duty.date;
-    final today = DateTime(now.year, now.month, now.day);
-    final start = DateTime(date.year, date.month, date.day);
-    final parts = duty.bookOn?.split(':');
-    final minutes = dutyMinutes(duty);
-    if (parts == null || parts.length != 2 || minutes == null) {
-      return start.isBefore(today);
-    }
-    final hour = int.tryParse(parts.first);
-    final minute = int.tryParse(parts.last);
-    if (hour == null || minute == null) return start.isBefore(today);
-    return !now.isBefore(
-      start.add(Duration(hours: hour, minutes: minute + minutes)),
     );
   }
 }

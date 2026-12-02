@@ -300,7 +300,7 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                         _amount(
                           'Rest-day working',
                           estimate.total(estimate.restDays),
-                          subtitle: _restDayCount(estimate),
+                          subtitle: _worked(estimate.restDays.length),
                         ),
                         if (estimate.sundays.isNotEmpty)
                           _amount(
@@ -359,17 +359,6 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
       ),
     ),
   );
-
-  String _restDayCount(PayEstimate estimate) {
-    final now = DateTime.now();
-    final worked = estimate.restDays
-        .where((turn) => PayStore.hasFinished(turn.duty, now))
-        .length;
-    final scheduled = estimate.restDays.length - worked;
-    return scheduled == 0
-        ? _worked(worked)
-        : '${_worked(worked)} · $scheduled scheduled';
-  }
 
   static String _worked(int days) =>
       '$days ${days == 1 ? 'day' : 'days'} worked';
