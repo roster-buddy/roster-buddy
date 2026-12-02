@@ -2472,7 +2472,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                     Icon(Icons.flight_takeoff, color: leaveRed),
                     SizedBox(width: 8),
                     Text(
-                      'Floating annual leave',
+                      'Annual leave',
                       style: TextStyle(color: Theme.of(context).colorScheme.onSurface,
                         fontSize: 17,
                         fontWeight: FontWeight.w900,
@@ -2482,11 +2482,11 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Individual ALD requests awaiting a decision from Rosters.',
+                  'Floating leave requests, block moves and swaps awaiting action.',
                   style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
-                if (_requests.isEmpty)
+                if (_requests.isEmpty && _blockActions.isEmpty)
                   Card(
                     child: Padding(
                       padding: EdgeInsets.all(16),
@@ -2496,7 +2496,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                           SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'No floating annual leave actions.',
+                              'No annual leave actions.',
                               style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                             ),
                           ),
@@ -2504,8 +2504,10 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                       ),
                     ),
                   )
-                else
+                else ...[
                   ..._requests.map(_buildRequestCard),
+                  ..._blockActions.map(_buildBlockActionCard),
+                ],
 
                 const SizedBox(height: 22),
 
@@ -2549,48 +2551,6 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                 else
                   ..._shiftSwaps.map(_buildShiftSwapCard),
 
-                const SizedBox(height: 22),
-
-                Row(
-                  children: [
-                    Icon(Icons.swap_horiz_outlined, color: leaveRed),
-                    SizedBox(width: 8),
-                    Text(
-                      'Block annual leave',
-                      style: TextStyle(color: Theme.of(context).colorScheme.onSurface,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Block moves, mutual swaps and future requests waiting '
-                  'in the Union send queue.',
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 12),
-                if (_blockActions.isEmpty)
-                  Card(
-                    child: Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Icon(Icons.check_circle_outline, color: textGrey),
-                          SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'No block annual leave actions.',
-                              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  ..._blockActions.map(_buildBlockActionCard),
               ],
             ],
           ),
