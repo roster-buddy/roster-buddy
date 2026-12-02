@@ -320,14 +320,14 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                         ),
                         _amount(
                           'Rest-day working',
-                          estimate.total(estimate.restDays),
+                          estimate.flatPayFor(estimate.restDays),
                           subtitle: _worked(estimate.restDays.length),
                           onTap: () => _editRestDays(estimate),
                         ),
                         if (estimate.sundays.isNotEmpty)
                           _amount(
                             'Sunday working',
-                            estimate.total(estimate.sundays),
+                            estimate.flatPayFor(estimate.sundays),
                             subtitle: _worked(estimate.sundays.length),
                           ),
                         _amount('Gross pay', estimate.gross),
@@ -462,7 +462,7 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(displayDate(turn.duty.date)),
-                  subtitle: Text(payMoney(turn.amount)),
+                  subtitle: Text(payMoney(turn.flatPay)),
                   value: !excluded.contains(payDateKey(turn.duty.date)),
                   onChanged: (checked) => update(() {
                     final date = payDateKey(turn.duty.date);
@@ -579,11 +579,23 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                     turn.sunday
                         ? 'Sunday working'
                         : turn.restDay
-                        ? 'Rest-day working'
+                        ? 'Rest-day working${turn.overtimeMinutes > 0
+                            ? ' · ${_minutes(turn.overtimeMinutes)} overtime' : ''}'
                         : '${_minutes(turn.overtimeMinutes)} overtime',
                   ),
                   trailing: Text(payMoney(turn.amount)),
                   children: [
+                    if (turn.restDay) ...[
+                      ListTile(
+                        title: const Text('Rest-day flat rate'),
+                        trailing: Text(payMoney(turn.flatPay)),
+                      ),
+                      if (turn.overtimeMinutes > 0)
+                        ListTile(
+                          title: const Text('Overtime pay'),
+                          trailing: Text(payMoney(turn.overtimePay)),
+                        ),
+                    ],
                     if (turn.baselineMinutes case final baseline?)
                       ListTile(
                         title: const Text('Overtime threshold'),
