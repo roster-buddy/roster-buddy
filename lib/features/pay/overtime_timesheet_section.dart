@@ -225,7 +225,23 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Overtime to confirm', style: Theme.of(context).textTheme.titleLarge),
+          Row(
+            children: [
+              Icon(Icons.schedule, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Overtime to confirm',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
           const Text('Check recorded overtime against Tuesday’s timesheet.'),
           if (pending.isNotEmpty && SmartScanEngine.isSupported)
             OutlinedButton.icon(
