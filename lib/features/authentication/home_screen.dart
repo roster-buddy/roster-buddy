@@ -445,7 +445,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _navigateFromChild(int destination) async {
     if (destination == 2) {
-      await _openUploadPicker();
+      await _openUploadOptions();
       return;
     }
 
@@ -464,6 +464,56 @@ class _HomeScreenState extends State<HomeScreen> {
       _annualLeaveFromSettings = destination == 3 && _selectedIndex == 4;
       _selectedIndex = destination;
     });
+  }
+
+  Future<void> _openUploadOptions() async {
+    final timesheet = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.calendar_month_outlined),
+              title: const Text('Roster document'),
+              onTap: () => Navigator.pop(sheetContext, false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.schedule),
+              title: const Text('Time Sheet'),
+              onTap: () => Navigator.pop(sheetContext, true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || timesheet == null) return;
+    if (!timesheet) {
+      await _openUploadPicker();
+      return;
+    }
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Time Sheet')),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                OvertimeTimesheetSection(
+                  userId: user.id,
+                  refreshVersion: 0,
+                  showUploadWhenEmpty: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openUploadPicker() async {
@@ -556,7 +606,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (destination == 2) {
-      await _openUploadPicker();
+      await _openUploadOptions();
       return;
     }
 
@@ -705,7 +755,7 @@ class _HomeScreenState extends State<HomeScreen> {
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) async {
           if (index == 2) {
-            await _openUploadPicker();
+            await _openUploadOptions();
             return;
           }
 
