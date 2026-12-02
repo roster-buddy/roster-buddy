@@ -200,7 +200,7 @@ Future<bool> _makeSundayAvailableAndNotify(BuildContext context, DateTime date) 
       'Please note that I am available to work my booked Sunday duty on ${displayDate(date)}.',
     if (!needsRdw && turn != null && turn.isNotEmpty) 'Turn: $turn',
     if (!needsRdw && booked?.bookOn != null && booked?.bookOff != null)
-      '${booked.bookOn}–${booked.bookOff}',
+      '${booked!.bookOn}–${booked.bookOff}',
     '',
     ...details,
   ].join('\n');
