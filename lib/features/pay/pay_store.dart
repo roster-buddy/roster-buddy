@@ -64,6 +64,19 @@ class PayStore {
     changes.value++;
   }
 
+  String _overtimeKey(PayPeriod period) =>
+      _key('overtime-minutes.${payDateKey(period.start)}');
+
+  Future<void> saveOvertimeMinutes(PayPeriod period, int? minutes) async {
+    final key = _overtimeKey(period);
+    if (minutes == null) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setInt(key, minutes);
+    }
+    changes.value++;
+  }
+
   Future<PayEstimate?> estimate(PayPeriod period) async {
     final history = await rates();
     if (history.isEmpty || history.first.effective.isAfter(period.start)) {
@@ -111,6 +124,8 @@ class PayStore {
       deductions.safetyBrief,
       deductions.taxCode,
       excludedRestDays: excluded?.toSet() ?? {},
+      manualOvertimeMinutes: await _prefs.getInt(_overtimeKey(period)),
+      manualOvertimeRate: deductions.overtime,
     );
   }
 }

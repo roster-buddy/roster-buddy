@@ -313,13 +313,10 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                           _amount('Driver safety brief', estimate.safetyBrief),
                         _amount(
                           'Overtime',
-                          estimate.total(estimate.overtime),
-                          subtitle: _minutes(
-                            estimate.overtime.fold(
-                              0,
-                              (sum, turn) => sum + turn.overtimeMinutes,
-                            ),
-                          ),
+                          estimate.overtimePay,
+                          subtitle: '${_minutes(estimate.overtimeMinutes)}'
+                              '${estimate.manualOvertimeMinutes == null ? '' : ' · Edited'}',
+                          onTap: () => _editOvertime(estimate),
                         ),
                         _amount(
                           'Rest-day working',
@@ -384,6 +381,62 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
       ),
     ),
   );
+
+  Future<void> _editOvertime(PayEstimate estimate) async {
+    final form = GlobalKey<FormState>();
+    final minutes = estimate.overtimeMinutes;
+    var value = '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}';
+    final result = await showDialog<({int? minutes})>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit overtime worked'),
+        scrollable: true,
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: value,
+            keyboardType: TextInputType.datetime,
+            decoration: const InputDecoration(
+              labelText: 'Hours and minutes',
+              helperText: 'Enter hours:minutes, for example 1:14.',
+            ),
+            onChanged: (text) => value = text,
+            validator: (text) => RegExp(r'^\d{1,3}:[0-5]\d$').hasMatch(text?.trim() ?? '')
+                ? null
+                : 'Enter hours and minutes as H:MM.',
+          ),
+        ),
+        actions: [
+          if (estimate.manualOvertimeMinutes != null)
+            TextButton(
+              onPressed: () => Navigator.pop<({int? minutes})>(context, (minutes: null)),
+              child: const Text('Use roster hours'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              if (!form.currentState!.validate()) return;
+              final parts = value.trim().split(':');
+              Navigator.pop<({int? minutes})>(
+                context, (minutes: int.parse(parts.first) * 60 + int.parse(parts.last)),
+              );
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || result == null) return;
+    try {
+      await widget.store.saveOvertimeMinutes(estimate.period, result.minutes);
+      if (mounted) _select(_period);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save your overtime adjustment.')),
+      );
+    }
+  }
 
   Future<void> _editRestDays(PayEstimate estimate) async {
     final excluded = {...estimate.excludedRestDays};
@@ -510,6 +563,12 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (estimate.manualOvertimeMinutes != null)
+              ListTile(
+                title: Text('Edited overtime · ${_minutes(estimate.overtimeMinutes)}'),
+                subtitle: const Text('Individual duties below show the roster figures.'),
+                trailing: Text(payMoney(estimate.overtimePay)),
+              ),
             if (estimate.turns.isEmpty)
               const ListTile(title: Text('No working duties found')),
             for (final turn in estimate.turns)
