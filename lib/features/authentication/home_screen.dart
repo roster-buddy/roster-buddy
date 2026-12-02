@@ -4349,7 +4349,7 @@ class _DashboardPageState extends State<_DashboardPage> {
       text: originalDuty.bookOff?.trim() ?? '',
     );
     final TextEditingController remarksController = TextEditingController(
-      text: originalDuty.remarks?.trim() ?? '',
+      text: originalDuty.notesWithoutSpecialism.trim(),
     );
 
     bool isSaving = false;
@@ -4967,9 +4967,10 @@ class _DashboardPageState extends State<_DashboardPage> {
           icon: Icons.schedule,
           colour: workingGreen,
           description: _timeDescription(duty),
-          detail: duty.turnNumber?.trim().isNotEmpty == true
-              ? 'Turn ${duty.turnNumber!.trim()}'
-              : 'Working duty',
+          detail: duty.specialism?.label ??
+              (duty.turnNumber?.trim().isNotEmpty == true
+                  ? 'Turn ${duty.turnNumber!.trim()}'
+                  : 'Working duty'),
         );
 
       case DutyType.training:
@@ -4977,7 +4978,7 @@ class _DashboardPageState extends State<_DashboardPage> {
           icon: Icons.school_outlined,
           colour: workingGreen,
           description: _timeDescriptionOrLabel(duty, 'Training'),
-          detail: 'Training',
+          detail: duty.specialism?.label ?? 'Training',
         );
 
       case DutyType.medical:
@@ -8686,10 +8687,11 @@ class _CalendarPageState extends State<_CalendarPage> {
       text: originalDuty.bookOff?.trim() ?? '',
     );
     final TextEditingController remarksController = TextEditingController(
-      text: originalDuty.remarks ?? '',
+      text: originalDuty.notesWithoutSpecialism,
     );
 
-    DutyType selectedDutyType = originalDuty.dutyType;
+    DutySpecialism? specialism = originalDuty.specialism;
+    DutyType selectedDutyType = specialism?.dutyType ?? originalDuty.dutyType;
     bool isSaving = false;
     String? errorMessage;
 
@@ -8771,7 +8773,7 @@ class _CalendarPageState extends State<_CalendarPage> {
                         turnNumber: turnController.text,
                         bookOn: bookOn,
                         bookOff: bookOff,
-                        remarks: remarksController.text,
+                        remarks: specialism?.remarksWith(remarksController.text) ?? remarksController.text,
                         originalDuty: originalDuty,
                       );
 
@@ -8844,25 +8846,29 @@ class _CalendarPageState extends State<_CalendarPage> {
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
-                              children: selectableTypes
-                                  .map((DutyType type) {
-                                    final bool selected =
-                                        selectedDutyType == type;
-
-                                    return ChoiceChip(
-                                      label: Text(dutyTypeLabel(type)),
-                                      selected: selected,
-                                      onSelected: isSaving
-                                          ? null
-                                          : (_) {
-                                              setSheetState(() {
-                                                selectedDutyType = type;
-                                                errorMessage = null;
-                                              });
-                                            },
-                                    );
-                                  })
-                                  .toList(growable: false),
+                              children: [
+                                for (final type in selectableTypes) ...[
+                                  ChoiceChip(
+                                    label: Text(dutyTypeLabel(type)),
+                                    selected: selectedDutyType == type && specialism == null,
+                                    onSelected: isSaving ? null : (_) => setSheetState(() {
+                                      selectedDutyType = type;
+                                      specialism = null;
+                                      errorMessage = null;
+                                    }),
+                                  ),
+                                  for (final option in DutySpecialism.values.where((option) => option.dutyType == type))
+                                    ChoiceChip(
+                                      label: Text(option.label),
+                                      selected: specialism == option,
+                                      onSelected: isSaving ? null : (_) => setSheetState(() {
+                                        selectedDutyType = option.dutyType;
+                                        specialism = option;
+                                        errorMessage = null;
+                                      }),
+                                    ),
+                                ],
+                              ],
                             ),
                             if (workingType) ...<Widget>[
                               const SizedBox(height: 18),
@@ -10325,7 +10331,7 @@ class _CalendarPageState extends State<_CalendarPage> {
       text: originalDuty.bookOff?.trim() ?? '',
     );
     final TextEditingController remarksController = TextEditingController(
-      text: originalDuty.remarks?.trim() ?? '',
+      text: originalDuty.notesWithoutSpecialism.trim(),
     );
 
     bool isSaving = false;
@@ -11600,7 +11606,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
           (_clock(on) == null || _clock(off) == null)));
     final overnight = timed && off.compareTo(on) < 0;
     final type = onLeave ? 'Annual leave' : duty == null ? 'No roster information' :
-      duty!.dutyType.countsAsWorking ? (duty!.dutyType == DutyType.training ? 'Training' : duty!.dutyType == DutyType.medical ? 'Medical' : duty!.isRouteRefresh ? 'Route refresh' : duty!.isAmendedTurn ? 'Amended turn' : 'Working') : switch (duty!.dutyType) {
+      duty!.dutyType.countsAsWorking ? (duty!.specialism?.label ?? (duty!.dutyType == DutyType.training ? 'Training' : duty!.dutyType == DutyType.medical ? 'Medical' : duty!.isAmendedTurn ? 'Amended turn' : 'Working')) : switch (duty!.dutyType) {
         DutyType.restDay => 'Rest day', DutyType.sick => 'Sick',
         DutyType.publicHoliday => 'Bank holiday', DutyType.unavailable => 'Unavailable',
         DutyType.annualLeave => 'Annual leave', _ => 'Review duty',

@@ -1,6 +1,18 @@
 import 'duty_type.dart';
 import 'roster_source.dart';
 
+enum DutySpecialism {
+  routeRefresh('Route refresh', DutyType.working),
+  tractionTraining('Traction training', DutyType.training);
+
+  const DutySpecialism(this.label, this.dutyType);
+  final String label;
+  final DutyType dutyType;
+
+  String remarksWith(String notes) =>
+      notes.trim().isEmpty ? label : '$label\n${notes.trim()}';
+}
+
 class Duty {
   const Duty({
     required this.date,
@@ -70,9 +82,29 @@ class Duty {
       _amendedTurn.hasMatch(rawText ?? '') ||
       _amendedTurn.hasMatch(remarks ?? '');
 
-  bool get isRouteRefresh =>
-      dutyType.countsAsWorking &&
-      const {'221', '222', '225'}.contains(turnNumber?.trim());
+  DutySpecialism? get recordedSpecialism {
+    final firstLine = remarks?.split('\n').first.trim();
+    for (final specialism in DutySpecialism.values) {
+      if (dutyType == specialism.dutyType && firstLine == specialism.label) {
+        return specialism;
+      }
+    }
+    return null;
+  }
+
+  DutySpecialism? get specialism => recordedSpecialism ??
+      (dutyType.countsAsWorking &&
+          const {'221', '222', '225'}.contains(turnNumber?.trim())
+          ? DutySpecialism.routeRefresh
+          : null);
+
+  bool get isRouteRefresh => specialism == DutySpecialism.routeRefresh;
+
+  String get notesWithoutSpecialism {
+    final notes = remarks ?? '';
+    if (recordedSpecialism == null) return notes;
+    return notes.split('\n').skip(1).join('\n');
+  }
 
   bool get hasTimes => bookOn != null && bookOff != null;
 
