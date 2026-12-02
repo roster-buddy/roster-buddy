@@ -1,3 +1,4 @@
+import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
 import '../../core/app_build.dart';
 import '../../core/services/roster_theme_preference.dart';
@@ -433,6 +434,14 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: _openAnnualLeave,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.payments_outlined, color: railwayBlue),
+                      title: const Text('Pay Calculator'),
+                      subtitle: const Text('Estimated take-home, payslips and pay settings'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => openPayCalculator(context),
                     ),
                     const Divider(height: 1),
                     ListTile(

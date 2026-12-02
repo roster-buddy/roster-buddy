@@ -250,8 +250,10 @@ class DutyResolver {
   /// each for parsed roster duties, Annual Leave and manual duties.
   Future<Map<String, Duty>> getResolvedDutiesForRange(
     DateTime startDate,
-    DateTime endDate,
-  ) async {
+    DateTime endDate, {
+    void Function(Map<String, Duty> base, Map<String, Duty> allocated)?
+        onRosterVersions,
+  }) async {
     final DateTime start = DateTime(
       startDate.year,
       startDate.month,
@@ -398,6 +400,14 @@ class DutyResolver {
     _projectBaseRosters(
       duties, responses[7] as List<_BaseRosterCycle>, rosterStart, end,
     );
+
+    if (onRosterVersions != null) {
+      onRosterVersions(
+        resolveByDate(duties.where((duty) => duty.source == RosterSource.baseRoster).toList()),
+        resolveByDate(duties.where((duty) => duty.source == RosterSource.tenDay ||
+          duty.source == RosterSource.sevenDay || duty.source == RosterSource.fortyEightHour).toList()),
+      );
+    }
 
     if (driverNumber != null) {
       final List<dynamic> annualLeaveResponse = responses[1] as List<dynamic>;

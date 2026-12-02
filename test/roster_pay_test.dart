@@ -1,0 +1,135 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import '../lib/core/models/duty.dart';
+import '../lib/core/models/duty_type.dart';
+import '../lib/core/models/roster_source.dart';
+import '../lib/features/pay/roster_pay.dart';
+
+void main() {
+  final date = DateTime.utc(2026, 10, 26);
+  final rates = PayRates(DateTime.utc(2026, 10, 4), '1257L', [
+    65000,
+    600,
+    650,
+    60,
+    500,
+    250,
+    5,
+    10,
+  ]);
+  Duty duty(
+    DateTime day,
+    String from,
+    String to, {
+    RosterSource source = RosterSource.manual,
+    String? turn,
+  }) => Duty(
+    date: day,
+    source: source,
+    dutyType: DutyType.working,
+    turnNumber: turn,
+    bookOn: from,
+    bookOff: to,
+  );
+
+  test('four-week work period starts Sunday and pays the following Friday', () {
+    final period = PayPeriod.containing(date);
+    expect(period.start, DateTime.utc(2026, 10, 4));
+    expect(period.end, DateTime.utc(2026, 10, 31));
+    expect(period.payday, DateTime.utc(2026, 11, 6));
+    expect(period.offset(-1).end, DateTime.utc(2026, 10, 3));
+  });
+
+  test(
+    'short spare duty has no carryover and longer allocation is counted once',
+    () {
+      final base = duty(
+        date,
+        '15:00',
+        '23:45',
+        source: RosterSource.baseRoster,
+        turn: 'Sp',
+      );
+      final allocation = duty(
+        date,
+        '15:00',
+        '00:15',
+        source: RosterSource.fortyEightHour,
+      );
+      final longer = calculatePayTurn(
+        duty(date, '15:00', '00:30'),
+        base,
+        allocation,
+        rates,
+      );
+      final shorter = calculatePayTurn(
+        duty(date, '15:00', '22:30'),
+        base,
+        allocation,
+        rates,
+      );
+      expect(longer.baselineMinutes, 525);
+      expect(longer.allocatedMinutes, 555);
+      expect(longer.overtimeMinutes, 45);
+      expect(shorter.overtimeMinutes, 0);
+      expect(shorter.amount, 0);
+    },
+  );
+
+  test('overtime minutes, flat turn payments and taxable pay reconcile', () {
+    final examples = [
+      (6, '12:00', '20:45', '20:50'),
+      (7, '12:00', '20:45', '21:50'),
+      (8, '16:00', '00:45', '01:50'),
+      (19, '12:00', '20:45', '21:34'),
+      (24, '12:00', '20:45', '21:10'),
+      (26, '12:00', '20:45', '22:32'),
+    ];
+    final turns = [
+      for (final (day, from, plannedTo, workedTo) in examples)
+        calculatePayTurn(
+          duty(DateTime.utc(2026, 10, day), from, workedTo),
+          null,
+          duty(
+            DateTime.utc(2026, 10, day),
+            from,
+            plannedTo,
+            source: RosterSource.fortyEightHour,
+          ),
+          rates,
+        ),
+      for (final day in [12, 22, 30])
+        calculatePayTurn(
+          duty(DateTime.utc(2026, 10, day), '08:00', '16:45'),
+          Duty(
+            date: DateTime.utc(2026, 10, day),
+            source: RosterSource.baseRoster,
+            dutyType: DutyType.restDay,
+          ),
+          null,
+          rates,
+        ),
+      calculatePayTurn(
+        duty(DateTime.utc(2026, 10, 4), '16:00', '00:00'),
+        null,
+        null,
+        rates,
+      ),
+    ];
+    final estimate = PayEstimate(
+      PayPeriod.containing(date),
+      turns,
+      5000,
+      500,
+      250,
+      5,
+      10,
+      '1257L',
+    );
+    expect(turns.fold<int>(0, (sum, item) => sum + item.overtimeMinutes), 316);
+    expect(payMoney(estimate.total(estimate.overtime)), '£316.00');
+    expect(estimate.restDays.length, 3);
+    expect(estimate.sundays.length, 1);
+    expect(payMoney(estimate.taxable), '£7,026.00');
+  });
+}

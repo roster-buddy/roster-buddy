@@ -1,0 +1,220 @@
+import 'dart:math' as math;
+
+import '../../core/models/duty.dart';
+import '../../core/models/duty_type.dart';
+
+String payMoney(num value) {
+  final parts = value.abs().toStringAsFixed(2).split('.');
+  final whole = parts.first.replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+  return '${value < 0 ? '−' : ''}£$whole.${parts.last}';
+}
+
+class PayPeriod {
+  const PayPeriod(this.start);
+  final DateTime start;
+
+  static PayPeriod containing(DateTime date) {
+    final anchor = DateTime.utc(2026, 10, 4);
+    final day = DateTime.utc(date.year, date.month, date.day);
+    return PayPeriod(
+      anchor.add(
+        Duration(days: (day.difference(anchor).inDays / 28).floor() * 28),
+      ),
+    );
+  }
+
+  DateTime get end => start.add(const Duration(days: 27));
+  DateTime get payday => end.add(const Duration(days: 6));
+
+  PayPeriod offset(int periods) =>
+      PayPeriod(start.add(Duration(days: periods * 28)));
+}
+
+class PayRates {
+  const PayRates(this.effective, this.taxCode, this.amounts);
+  final DateTime effective;
+  final String taxCode;
+  final List<double> amounts;
+
+  double get salary => amounts[0];
+  double get restDay => amounts[1];
+  double get sunday => amounts[2];
+  double get overtime => amounts[3];
+  double get brass => amounts[4];
+  double get pension => amounts[5];
+  double get other => amounts[6];
+  double get safetyBrief => amounts[7];
+
+  static const labels = [
+    'Basic annual salary',
+    'Mon–Fri rest-day payment per turn',
+    'Sunday payment per turn',
+    'Overtime hourly rate (time and a half)',
+    'Smart BRASS2 per four weeks',
+    'Smart Pension per four weeks',
+    'Other deductions after tax per four weeks',
+    'Driver safety brief per four weeks',
+  ];
+
+  Map<String, dynamic> toJson() => {
+    'effective': effective.toIso8601String(),
+    'taxCode': taxCode,
+    'amounts': amounts,
+  };
+
+  factory PayRates.fromJson(Map<String, dynamic> json) => PayRates(
+    DateTime.parse(json['effective'] as String),
+    json['taxCode'] as String,
+    (json['amounts'] as List).map((item) => (item as num).toDouble()).toList(),
+  );
+
+  static bool supportsTaxCode(String value) =>
+      RegExp(r'^(?:\d+[LMNT]|K\d+|BR|D0|D1|NT|0T)(?:\s+(?:W1|M1|X))?$')
+          .hasMatch(value);
+}
+
+class PayTurn {
+  const PayTurn({
+    required this.duty,
+    required this.baselineMinutes,
+    required this.allocatedMinutes,
+    required this.finalMinutes,
+    required this.restDay,
+    required this.sunday,
+    required this.amount,
+    required this.overtimeMinutes,
+  });
+
+  final Duty duty;
+  final int? baselineMinutes;
+  final int? allocatedMinutes;
+  final int? finalMinutes;
+  final bool restDay;
+  final bool sunday;
+  final double amount;
+  final int overtimeMinutes;
+}
+
+int? _timeMinutes(String? time) {
+  final match = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)$')
+      .firstMatch(time?.trim() ?? '');
+  if (match == null) return null;
+  return int.parse(match[1]!) * 60 + int.parse(match[2]!);
+}
+
+int? dutyMinutes(Duty? duty, {bool preferRostered = false}) {
+  if (duty == null) return null;
+  final rostered = duty.rosteredMinutes;
+  if (preferRostered && rostered != null && rostered > 0) return rostered;
+  final start = _timeMinutes(duty.bookOn);
+  final end = _timeMinutes(duty.bookOff);
+  if (start != null && end != null && start != end) {
+    return (end - start + 1440) % 1440;
+  }
+  return rostered != null && rostered > 0 ? rostered : null;
+}
+
+PayTurn calculatePayTurn(
+  Duty duty,
+  Duty? base,
+  Duty? allocation,
+  PayRates rates,
+) {
+  final working = duty.dutyType.countsAsWorking;
+  final sunday = working && duty.date.weekday == DateTime.sunday;
+  final restDay =
+      working &&
+      duty.date.weekday <= DateTime.friday &&
+      (base?.dutyType == DutyType.restDay ||
+          (duty.remarks ?? '').toUpperCase().contains('(RDW)'));
+  final spare =
+      const {'SP', 'SPARE'}.contains(base?.turnNumber?.trim().toUpperCase()) ||
+      const {'SP', 'SPARE'}.contains(base?.amendmentCode?.trim().toUpperCase());
+  final baseline = spare
+      ? dutyMinutes(base, preferRostered: true)
+      : dutyMinutes(allocation ?? base);
+  final actual = dutyMinutes(duty);
+  final overtime =
+      working && !sunday && !restDay && baseline != null && actual != null
+      ? math.max(0, actual - baseline)
+      : 0;
+
+  return PayTurn(
+    duty: duty,
+    baselineMinutes: baseline,
+    allocatedMinutes: dutyMinutes(allocation ?? base),
+    finalMinutes: actual,
+    restDay: restDay,
+    sunday: sunday,
+    amount: sunday
+        ? rates.sunday
+        : restDay
+        ? rates.restDay
+        : overtime * rates.overtime / 60,
+    overtimeMinutes: overtime,
+  );
+}
+
+class PayEstimate {
+  const PayEstimate(
+    this.period,
+    this.turns,
+    this.basic,
+    this.brass,
+    this.pension,
+    this.other,
+    this.safetyBrief,
+    this.taxCode,
+  );
+
+  final PayPeriod period;
+  final List<PayTurn> turns;
+  final double basic, brass, pension, other, safetyBrief;
+  final String taxCode;
+
+  List<PayTurn> get restDays => turns.where((turn) => turn.restDay).toList();
+  List<PayTurn> get sundays => turns.where((turn) => turn.sunday).toList();
+  List<PayTurn> get overtime =>
+      turns.where((turn) => turn.overtimeMinutes > 0).toList();
+  double total(Iterable<PayTurn> turns) =>
+      turns.fold(0.0, (sum, turn) => sum + turn.amount);
+  double get gross => basic + safetyBrief + total(turns);
+  double get taxable => math.max(0.0, gross - brass - pension);
+
+  bool get supportsNet =>
+      !period.payday.isBefore(DateTime.utc(2026, 4, 6)) &&
+      period.payday.isBefore(DateTime.utc(2027, 4, 6)) &&
+      PayRates.supportsTaxCode(taxCode);
+
+  double get nationalInsurance =>
+      (taxable - 968).clamp(0, 2900) * .08 + math.max(0, taxable - 3868) * .02;
+
+  double get paye {
+    final code = taxCode.split(' ').first;
+    switch (code) {
+      case 'NT':
+        return 0;
+      case 'BR':
+        return taxable * .20;
+      case 'D0':
+        return taxable * .40;
+      case 'D1':
+        return taxable * .45;
+    }
+    final number = int.tryParse(RegExp(r'\d+').stringMatch(code) ?? '') ?? 0;
+    final allowance = code.startsWith('K') ? -(number * 10) : number * 10;
+    final annual = math.max(0, taxable * 13 - allowance);
+    final amount =
+        (annual.clamp(0, 37700) * .20 +
+            (annual - 37700).clamp(0, 87440) * .40 +
+            math.max(0, annual - 125140) * .45) /
+        13;
+    return code.startsWith('K') ? math.min(taxable / 2, amount) : amount;
+  }
+
+  double? get net =>
+      supportsNet ? taxable - paye - nationalInsurance - other : null;
+}

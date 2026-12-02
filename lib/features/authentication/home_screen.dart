@@ -1,3 +1,4 @@
+import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
 import '../upload/depot_documents_page.dart';
 import '../upload/base_roster_activation_page.dart';
@@ -567,7 +568,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final List<Widget> pages = [
       _DashboardPage(
-        email: email,
         onUpload: _openUploadPicker,
         onCalendarAction: _openCalendarAction,
         onRosterChanged: _notifyRosterChanged,
@@ -587,7 +587,6 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
       _DashboardPage(
-        email: email,
         onUpload: _openUploadPicker,
         onCalendarAction: _openCalendarAction,
         onRosterChanged: _notifyRosterChanged,
@@ -2618,14 +2617,12 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
 
 class _DashboardPage extends StatefulWidget {
   const _DashboardPage({
-    required this.email,
     required this.onUpload,
     required this.onCalendarAction,
     required this.onRosterChanged,
     required this.refreshVersion,
   });
 
-  final String email;
   final VoidCallback onUpload;
   final void Function(DateTime date, _CalendarDayAction action)
   onCalendarAction;
@@ -2975,8 +2972,27 @@ class _DashboardPageState extends State<_DashboardPage> {
     return '${hours}h ${remainder.toString().padLeft(2, '0')}m';
   }
 
+  String _greeting(Map<String, dynamic>? metadata) {
+    final full = (metadata?['full_name'] ?? '').toString().trim();
+    final name = full.isNotEmpty ? full : (metadata?['first_name'] ?? '').toString().trim();
+    if (name.isEmpty) return 'Welcome back';
+    final first = name.split(RegExp(r'\s+')).first;
+    final initial = first.characters.first;
+    return 'Welcome back, ${initial.toUpperCase()}${first.substring(initial.length)}';
+  }
+
+  String _todayDate(DateTime date) {
+    const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    final day = date.day;
+    final suffix = day >= 11 && day <= 13 ? 'th' : switch (day % 10) {
+      1 => 'st', 2 => 'nd', 3 => 'rd', _ => 'th',
+    };
+    return '${weekdays[date.weekday - 1]} $day$suffix';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final user = Supabase.instance.client.auth.currentUser;
     return RefreshIndicator(
       onRefresh: _loadDashboardDuties,
       child: Center(
@@ -2987,15 +3003,13 @@ class _DashboardPageState extends State<_DashboardPage> {
             padding: const EdgeInsets.all(20),
             children: [
               Text(
-                'Welcome back',
+                _greeting(user?.userMetadata),
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurface,
                   fontSize: 26,
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(widget.email, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 22),
 
               const SectionTitle(icon: Icons.today_outlined, title: 'Today'),
@@ -3012,6 +3026,13 @@ class _DashboardPageState extends State<_DashboardPage> {
 
               const SizedBox(height: 22),
               _buildHidden18StatusCard(),
+              if (user != null) ...[
+                const SizedBox(height: 14),
+                HomePayCard(
+                  userId: user.id,
+                  refreshVersion: _dashboardLoadGeneration,
+                ),
+              ],
             ],
           ),
         ),
@@ -3349,107 +3370,108 @@ class _DashboardPageState extends State<_DashboardPage> {
       return _buildErrorCard();
     }
 
-    final Duty? duty = _todayDuty;
+    final duty = _todayDuty ?? Duty(
+      date: DateTime.now(),
+      source: RosterSource.baseRoster,
+      dutyType: DutyType.unknown,
+    );
+    final presentation = _presentationFor(duty);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final sundayUnavailable = duty.dutyType == DutyType.unavailable &&
+        duty.date.weekday == DateTime.sunday;
+    final accent = switch (duty.dutyType) {
+      DutyType.working || DutyType.training || DutyType.medical =>
+        dark ? const Color(0xFF66DF9B) : workingGreen,
+      DutyType.restDay || DutyType.unavailable => restYellow,
+      DutyType.unknown => dark ? const Color(0xFF67B9FF) : railwayBlue,
+      _ => dark ? const Color(0xFFFF7777) : leaveRed,
+    };
 
-    if (duty == null) {
-      return _buildInformationCard(
-        icon: Icons.help_outline,
-        iconColour: railwayBlue,
-        title: _fullDate(DateTime.now()),
-        description: 'No roster information is available for today.',
-      );
-    }
-
-    final _DutyPresentation presentation = _presentationFor(duty);
-
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          _showDashboardDayDetails(date: duty.date, duty: duty);
-        },
-        onLongPress: () {
-          _showDashboardDayActions(date: duty.date, duty: duty);
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Row(
-            children: [
-              Container(
-                width: 58,
-                height: 58,
-                decoration: BoxDecoration(
-                  color: presentation.colour.withValues(alpha: 0.13),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(
-                  presentation.icon,
-                  color: presentation.colour,
-                  size: 30,
-                ),
+    return PayAccentCard(
+      color: accent,
+      splitColor: sundayUnavailable ? Colors.grey : null,
+      onTap: () => _showDashboardDayDetails(date: duty.date, duty: _todayDuty),
+      onLongPress: () => _showDashboardDayActions(date: duty.date, duty: _todayDuty),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          children: [
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(16),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      presentation.title,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurface,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
+              child: Icon(
+                presentation.icon,
+                color: accent,
+                size: 30,
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _todayDate(duty.date),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    sundayUnavailable ? 'Sunday unavailable'
+                        : duty.dutyType == DutyType.unknown ? 'Unknown'
+                        : presentation.description,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                  if (presentation.detail != null) ...[
                     const SizedBox(height: 4),
-                    Text(
-                      presentation.description,
-                      style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                    ),
-                    if (presentation.detail != null) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              presentation.detail!,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: presentation.colour,
-                                fontWeight: FontWeight.w700,
-                              ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            presentation.detail!,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: presentation.colour,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          _RosterSourceBadge(source: duty.source),
-                        ],
-                      ),
-                    ] else ...[
-                      const SizedBox(height: 5),
-                      _RosterSourceBadge(source: duty.source),
-                    ],
-                    if (duty.dutyType == DutyType.restDay) ...[
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: () {
-                          _showDashboardAllocateShiftDialog(
-                            date: duty.date,
-                            originalDuty: duty,
-                          );
-                        },
-                        icon: const Icon(Icons.add_circle_outline),
-                        label: Text('Allocate shift – RDW'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: workingGreen,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        _RosterSourceBadge(source: duty.source),
+                      ],
+                    ),
+                  ] else if (_todayDuty != null) ...[
+                    const SizedBox(height: 5),
+                    _RosterSourceBadge(source: duty.source),
                   ],
-                ),
+                  if (duty.dutyType == DutyType.restDay) ...[
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () {
+                        _showDashboardAllocateShiftDialog(
+                          date: duty.date,
+                          originalDuty: duty,
+                        );
+                      },
+                      icon: const Icon(Icons.add_circle_outline),
+                      label: Text('Allocate shift – RDW'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: workingGreen,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              const Icon(Icons.chevron_right, color: textGrey),
-            ],
-          ),
+            ),
+            const Icon(Icons.chevron_right, color: textGrey),
+          ],
         ),
       ),
     );
@@ -4938,59 +4960,12 @@ class _DashboardPageState extends State<_DashboardPage> {
     );
   }
 
-  Widget _buildInformationCard({
-    required IconData icon,
-    required Color iconColour,
-    required String title,
-    required String description,
-  }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(
-                color: iconColour.withValues(alpha: 0.11),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(icon, color: iconColour, size: 30),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurface,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(description, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   _DutyPresentation _presentationFor(Duty duty) {
-    final String dateTitle = _fullDate(duty.date);
-
     switch (duty.dutyType) {
       case DutyType.working:
         return _DutyPresentation(
           icon: Icons.schedule,
           colour: workingGreen,
-          title: dateTitle,
           description: _timeDescription(duty),
           detail: duty.turnNumber?.trim().isNotEmpty == true
               ? 'Turn ${duty.turnNumber!.trim()}'
@@ -5001,7 +4976,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.school_outlined,
           colour: workingGreen,
-          title: dateTitle,
           description: _timeDescriptionOrLabel(duty, 'Training'),
           detail: 'Training',
         );
@@ -5010,7 +4984,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.medical_services_outlined,
           colour: workingGreen,
-          title: dateTitle,
           description: _timeDescriptionOrLabel(duty, 'Medical'),
           detail: 'Medical',
         );
@@ -5019,7 +4992,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.weekend_outlined,
           colour: const Color(0xFFB88700),
-          title: dateTitle,
           description: 'Rest day',
         );
 
@@ -5027,7 +4999,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.flight_takeoff,
           colour: leaveRed,
-          title: dateTitle,
           description: 'Annual leave',
         );
 
@@ -5035,7 +5006,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.sick_outlined,
           colour: leaveRed,
-          title: dateTitle,
           description: 'Sick',
         );
 
@@ -5043,7 +5013,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.celebration_outlined,
           colour: leaveRed,
-          title: dateTitle,
           description: 'Public holiday',
         );
 
@@ -5051,7 +5020,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.block_outlined,
           colour: const Color(0xFFB88700),
-          title: dateTitle,
           description: 'Unavailable',
         );
 
@@ -5059,7 +5027,6 @@ class _DashboardPageState extends State<_DashboardPage> {
         return _DutyPresentation(
           icon: Icons.help_outline,
           colour: railwayBlue,
-          title: dateTitle,
           description: duty.remarks?.trim().isNotEmpty == true
               ? duty.remarks!.trim()
               : 'Roster status requires review',
@@ -5113,14 +5080,12 @@ class _DutyPresentation {
   const _DutyPresentation({
     required this.icon,
     required this.colour,
-    required this.title,
     required this.description,
     this.detail,
   });
 
   final IconData icon;
   final Color colour;
-  final String title;
   final String description;
   final String? detail;
 }

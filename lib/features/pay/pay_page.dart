@@ -1,0 +1,970 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:pdfx/pdfx.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../core/formatters/roster_date_format.dart';
+import 'pay_store.dart';
+import 'payslip_pdf_stub.dart'
+    if (dart.library.js_interop) 'payslip_pdf_web.dart';
+import 'roster_pay.dart';
+
+void openPayCalculator(BuildContext context, {PayPeriod? period}) {
+  final user = Supabase.instance.client.auth.currentUser;
+  if (user == null) return;
+  Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => PayCalculatorPage(
+        store: PayStore(user.id),
+        initialPeriod: period ?? PayPeriod.containing(DateTime.now()),
+      ),
+    ),
+  );
+}
+
+const _green = Color(0xFF268456);
+
+class PayAccentCard extends StatelessWidget {
+  const PayAccentCard({
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.color = _green,
+    this.splitColor,
+    super.key,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final Color color;
+  final Color? splitColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final split = splitColor;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          InkWell(onTap: onTap, onLongPress: onLongPress, child: child),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 6,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  gradient: split == null
+                      ? null
+                      : LinearGradient(
+                          begin: Alignment.topRight,
+                          end: Alignment.bottomLeft,
+                          colors: [color, split],
+                          stops: const [.5, .5],
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class HomePayCard extends StatefulWidget {
+  const HomePayCard({
+    required this.userId,
+    required this.refreshVersion,
+    super.key,
+  });
+
+  final String userId;
+  final int refreshVersion;
+
+  @override
+  State<HomePayCard> createState() => _HomePayCardState();
+}
+
+class _HomePayCardState extends State<HomePayCard> {
+  late Future<PayEstimate?> _estimate;
+
+  @override
+  void initState() {
+    super.initState();
+    PayStore.changes.addListener(_refresh);
+    _estimate = _load();
+  }
+
+  Future<PayEstimate?> _load() =>
+      PayStore(widget.userId).estimate(PayPeriod.containing(DateTime.now()));
+
+  void _refresh() => setState(() => _estimate = _load());
+
+  @override
+  void didUpdateWidget(covariant HomePayCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userId != widget.userId ||
+        oldWidget.refreshVersion != widget.refreshVersion) {
+      _estimate = _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    PayStore.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<PayEstimate?>(
+    future: _estimate,
+    builder: (context, snapshot) {
+      final estimate = snapshot.data;
+      final net = estimate?.net;
+      return PayAccentCard(
+        onTap: () => openPayCalculator(context),
+        child: ListTile(
+          leading: const Icon(Icons.payments_outlined, color: _green),
+          title: const Text('Estimated take-home'),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                net == null
+                    ? (snapshot.connectionState == ConnectionState.waiting
+                          ? 'Calculating…'
+                          : snapshot.hasError || estimate != null
+                          ? 'Estimate unavailable'
+                          : 'Set up Pay Calculator')
+                    : payMoney(net),
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const Text('Current 4-week pay period'),
+            ],
+          ),
+          trailing: const Icon(Icons.chevron_right),
+        ),
+      );
+    },
+  );
+}
+
+class PayCalculatorPage extends StatefulWidget {
+  const PayCalculatorPage({
+    required this.store,
+    required this.initialPeriod,
+    super.key,
+  });
+  final PayStore store;
+  final PayPeriod initialPeriod;
+
+  @override
+  State<PayCalculatorPage> createState() => _PayCalculatorPageState();
+}
+
+class _PayCalculatorPageState extends State<PayCalculatorPage> {
+  late PayPeriod _period = widget.initialPeriod;
+  late Future<PayEstimate?> _estimate = widget.store.estimate(_period);
+
+  void _select(PayPeriod period) => setState(() {
+    _period = period;
+    _estimate = widget.store.estimate(period);
+  });
+
+  Future<void> _settings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _PaySettingsPage(store: widget.store, period: _period),
+      ),
+    );
+    if (mounted) _select(_period);
+  }
+
+  Future<void> _payslips() async {
+    final period = await Navigator.of(context).push<PayPeriod>(
+      MaterialPageRoute<PayPeriod>(
+        builder: (_) => _PayslipsPage(store: widget.store, period: _period),
+      ),
+    );
+    if (mounted && period != null) _select(period);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Pay Calculator'),
+      actions: [
+        IconButton(
+          onPressed: _payslips,
+          tooltip: 'Payslips',
+          icon: const Icon(Icons.receipt_long_outlined),
+        ),
+        IconButton(
+          onPressed: _settings,
+          tooltip: 'Pay settings',
+          icon: const Icon(Icons.settings_outlined),
+        ),
+      ],
+    ),
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: FutureBuilder<PayEstimate?>(
+          future: _estimate,
+          builder: (context, snapshot) {
+            final estimate = snapshot.data;
+            final loading = snapshot.connectionState == ConnectionState.waiting;
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Previous pay period',
+                        onPressed: () => _select(_period.offset(-1)),
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      Expanded(
+                        child: ListTile(
+                          title: Text(
+                            '${displayDate(_period.start)} – ${displayDate(_period.end)}',
+                          ),
+                          subtitle: Text(
+                            'Payday ${displayDate(_period.payday)}',
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Next pay period',
+                        onPressed: () => _select(_period.offset(1)),
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
+                ),
+                if (loading)
+                  const LinearProgressIndicator()
+                else if (snapshot.hasError)
+                  ListTile(
+                    title: const Text('Could not load roster for this period'),
+                    trailing: TextButton(
+                      onPressed: () => _select(_period),
+                      child: const Text('Retry'),
+                    ),
+                  )
+                else if (estimate == null)
+                  ListTile(
+                    title: const Text(
+                      'Add pay settings to estimate this period',
+                    ),
+                    onTap: _settings,
+                    trailing: const Icon(Icons.chevron_right),
+                  )
+                else ...[
+                  PayAccentCard(
+                    child: ListTile(
+                      title: const Text('Estimated take-home'),
+                      subtitle: Text(
+                        estimate.net == null
+                            ? 'Unavailable for this tax code or year'
+                            : payMoney(estimate.net!),
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                    ),
+                  ),
+                  Card(
+                    child: Column(
+                      children: [
+                        _amount('Basic pay', estimate.basic),
+                        if (estimate.safetyBrief != 0)
+                          _amount('Driver safety brief', estimate.safetyBrief),
+                        _amount(
+                          'Overtime',
+                          estimate.total(estimate.overtime),
+                          subtitle: _minutes(
+                            estimate.overtime.fold(
+                              0,
+                              (sum, turn) => sum + turn.overtimeMinutes,
+                            ),
+                          ),
+                        ),
+                        _amount(
+                          'Rest-day working',
+                          estimate.total(estimate.restDays),
+                          subtitle: _restDayCount(estimate),
+                        ),
+                        if (estimate.sundays.isNotEmpty)
+                          _amount(
+                            'Sunday working',
+                            estimate.total(estimate.sundays),
+                            subtitle: _worked(estimate.sundays.length),
+                          ),
+                        _amount('Gross pay', estimate.gross),
+                      ],
+                    ),
+                  ),
+                  Card(
+                    child: ExpansionTile(
+                      title: const Text('Deductions'),
+                      children: [
+                        _amount('Smart Pension', estimate.pension),
+                        _amount('Smart BRASS2', estimate.brass),
+                        _amount('Taxable pay', estimate.taxable),
+                        if (estimate.supportsNet) ...[
+                          _amount('Estimated PAYE', estimate.paye),
+                          _amount(
+                            'Estimated National Insurance',
+                            estimate.nationalInsurance,
+                          ),
+                        ],
+                        _amount('Other deductions after tax', estimate.other),
+                      ],
+                    ),
+                  ),
+                  if (estimate.supportsNet)
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text(
+                        'PAYE is estimated from this period’s earnings. Cumulative payroll adjustments can change the final figure.',
+                      ),
+                    ),
+                  FilledButton(
+                    onPressed: () => _showShifts(estimate),
+                    child: const Text('View shift breakdown'),
+                  ),
+                ],
+                OutlinedButton.icon(
+                  onPressed: _payslips,
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('Payslips'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _settings,
+                  icon: const Icon(Icons.settings_outlined),
+                  label: const Text('Pay settings'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+
+  String _restDayCount(PayEstimate estimate) {
+    final now = DateTime.now();
+    final worked = estimate.restDays
+        .where((turn) => PayStore.hasFinished(turn.duty, now))
+        .length;
+    final scheduled = estimate.restDays.length - worked;
+    return scheduled == 0
+        ? _worked(worked)
+        : '${_worked(worked)} · $scheduled scheduled';
+  }
+
+  static String _worked(int days) =>
+      '$days ${days == 1 ? 'day' : 'days'} worked';
+
+  static String _minutes(int minutes) => '${minutes ~/ 60}h ${minutes % 60}m';
+
+  Widget _amount(String label, double amount, {String? subtitle}) {
+    final colors = Theme.of(context).colorScheme;
+    return ListTile(
+      title: Text(label),
+      subtitle: subtitle == null
+          ? null
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.secondaryContainer,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    subtitle,
+                    style: TextStyle(color: colors.onSecondaryContainer),
+                  ),
+                ),
+              ),
+            ),
+      trailing: Text(
+        payMoney(amount),
+        style: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  void _showShifts(PayEstimate estimate) => Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Shift breakdown')),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (estimate.turns.isEmpty)
+              const ListTile(title: Text('No working duties found')),
+            for (final turn in estimate.turns)
+              PayAccentCard(
+                child: ExpansionTile(
+                  title: Text(displayDate(turn.duty.date)),
+                  subtitle: Text(
+                    turn.sunday
+                        ? 'Sunday working'
+                        : turn.restDay
+                        ? 'Rest-day working'
+                        : '${_minutes(turn.overtimeMinutes)} overtime',
+                  ),
+                  trailing: Text(payMoney(turn.amount)),
+                  children: [
+                    if (turn.baselineMinutes case final baseline?)
+                      ListTile(
+                        title: const Text('Overtime threshold'),
+                        trailing: Text(_minutes(baseline)),
+                      ),
+                    if (turn.allocatedMinutes case final allocated?)
+                      ListTile(
+                        title: const Text('Allocated duty'),
+                        trailing: Text(_minutes(allocated)),
+                      ),
+                    if (turn.finalMinutes case final actual?)
+                      ListTile(
+                        title: const Text('Latest recorded duration'),
+                        trailing: Text(_minutes(actual)),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _PaySettingsPage extends StatefulWidget {
+  const _PaySettingsPage({required this.store, required this.period});
+  final PayStore store;
+  final PayPeriod period;
+
+  @override
+  State<_PaySettingsPage> createState() => _PaySettingsPageState();
+}
+
+class _PaySettingsPageState extends State<_PaySettingsPage> {
+  late Future<List<PayRates>> _history = widget.store.rates();
+
+  Future<void> _edit(PayRates? rate, {PayRates? startingValues}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => _EditPayRatesPage(
+          store: widget.store,
+          existing: rate,
+          startingValues: startingValues,
+          date: rate?.effective ?? widget.period.start,
+        ),
+      ),
+    );
+    if (mounted && saved == true)
+      setState(() => _history = widget.store.rates());
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Pay settings')),
+    body: FutureBuilder<List<PayRates>>(
+      future: _history,
+      builder: (context, snapshot) {
+        final entries = snapshot.data;
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => setState(() => _history = widget.store.rates()),
+              child: const Text('Could not load settings. Retry'),
+            ),
+          );
+        }
+        if (entries == null)
+          return const Center(child: CircularProgressIndicator());
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'Pay settings are saved for your account on this device.',
+            ),
+            const SizedBox(height: 12),
+            for (final rate in entries.reversed)
+              Card(
+                child: ListTile(
+                  title: Text('Effective from ${displayDate(rate.effective)}'),
+                  subtitle: Text(
+                    '${payMoney(rate.salary)} a year · ${rate.taxCode}',
+                  ),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => _edit(rate),
+                ),
+              ),
+            FilledButton.icon(
+              onPressed: () => _edit(null, startingValues: entries.lastOrNull),
+              icon: const Icon(Icons.add),
+              label: Text(entries.isEmpty ? 'Set up pay' : 'Add a rate change'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+double? _readAmount(String value) {
+  final input = value.trim().replaceAll(',', '');
+  if (!RegExp(r'^\d+(?:\.\d{1,4})?$').hasMatch(input)) return null;
+  final number = double.tryParse(input);
+  return number != null && number.isFinite ? number : null;
+}
+
+class _EditPayRatesPage extends StatefulWidget {
+  const _EditPayRatesPage({
+    required this.store,
+    required this.existing,
+    required this.startingValues,
+    required this.date,
+  });
+
+  final PayStore store;
+  final PayRates? existing;
+  final PayRates? startingValues;
+  final DateTime date;
+
+  @override
+  State<_EditPayRatesPage> createState() => _EditPayRatesPageState();
+}
+
+class _EditPayRatesPageState extends State<_EditPayRatesPage> {
+  final _form = GlobalKey<FormState>();
+  PayRates? get _initial => widget.existing ?? widget.startingValues;
+  late DateTime _effective = widget.date;
+  late final _tax = TextEditingController(text: _initial?.taxCode ?? '');
+  late final _amounts = List.generate(
+    PayRates.labels.length,
+    (index) => TextEditingController(
+      text: _initial?.amounts[index].toString() ?? (index < 4 ? '' : '0'),
+    ),
+  );
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _tax.dispose();
+    for (final input in _amounts) {
+      input.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _effective,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (mounted && date != null) {
+      setState(
+        () => _effective = DateTime.utc(date.year, date.month, date.day),
+      );
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      await widget.store.saveRates(
+        PayRates(
+          _effective,
+          _tax.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' '),
+          _amounts.map((input) => _readAmount(input.text)!).toList(),
+        ),
+        replaces: widget.existing?.effective,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save pay settings.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Edit pay settings')),
+    body: Form(
+      key: _form,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          ListTile(
+            title: const Text('Effective from'),
+            subtitle: Text(displayDate(_effective)),
+            trailing: const Icon(Icons.calendar_today_outlined),
+            onTap: _saving ? null : _pickDate,
+          ),
+          for (var index = 0; index < PayRates.labels.length; index++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TextFormField(
+                enabled: !_saving,
+                controller: _amounts[index],
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: PayRates.labels[index],
+                  prefixText: '£',
+                ),
+                validator: (text) => _readAmount(text ?? '') == null
+                    ? 'Enter an amount of £0 or more'
+                    : null,
+              ),
+            ),
+          TextFormField(
+            enabled: !_saving,
+            controller: _tax,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(labelText: 'PAYE tax code'),
+            validator: (text) => (text ?? '').trim().isEmpty
+                ? 'Enter the code shown on your payslip'
+                : null,
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: const Text('Save changes'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _PayslipsPage extends StatefulWidget {
+  const _PayslipsPage({required this.store, required this.period});
+  final PayStore store;
+  final PayPeriod period;
+
+  @override
+  State<_PayslipsPage> createState() => _PayslipsPageState();
+}
+
+class _PayslipsPageState extends State<_PayslipsPage> {
+  late Future<List<SavedPayslip>> _slips = widget.store.payslips();
+
+  Future<void> _add() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) =>
+            _AddPayslipPage(store: widget.store, defaultPeriod: widget.period),
+      ),
+    );
+    if (mounted && saved == true)
+      setState(() => _slips = widget.store.payslips());
+  }
+
+  void _open(SavedPayslip slip) async {
+    final viewEstimate = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => _PayslipDetail(slip: slip)),
+    );
+    if (mounted && viewEstimate == true) Navigator.pop(context, slip.period);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Payslips')),
+    body: FutureBuilder<List<SavedPayslip>>(
+      future: _slips,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => setState(() => _slips = widget.store.payslips()),
+              child: const Text('Could not load payslips. Retry'),
+            ),
+          );
+        }
+        final items = snapshot.data;
+        if (items == null)
+          return const Center(child: CircularProgressIndicator());
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text('Payslips are saved for your account on this device.'),
+            if (items.isEmpty)
+              const ListTile(title: Text('No payslips saved yet')),
+            for (final slip in items)
+              Card(
+                child: ListTile(
+                  title: Text('Period ending ${displayDate(slip.period.end)}'),
+                  subtitle: Text('Actual take-home ${payMoney(slip.net)}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _open(slip),
+                ),
+              ),
+            FilledButton.icon(
+              onPressed: _add,
+              icon: const Icon(Icons.add),
+              label: const Text('Add payslip'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class _AddPayslipPage extends StatefulWidget {
+  const _AddPayslipPage({required this.store, required this.defaultPeriod});
+  final PayStore store;
+  final PayPeriod defaultPeriod;
+
+  @override
+  State<_AddPayslipPage> createState() => _AddPayslipPageState();
+}
+
+class _AddPayslipPageState extends State<_AddPayslipPage> {
+  late PayPeriod _period = widget.defaultPeriod;
+  final _form = GlobalKey<FormState>();
+  final _net = TextEditingController();
+  PlatformFile? _file;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _net.dispose();
+    super.dispose();
+  }
+
+  void _notice(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _pick() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+        withData: true,
+      );
+      if (!mounted || result == null) return;
+      final file = result.files.single;
+      if (file.bytes == null || file.size > 2 * 1024 * 1024) {
+        _notice('Choose a PDF or image up to 2 MB.');
+        return;
+      }
+      setState(() => _file = file);
+    } catch (_) {
+      if (mounted) _notice('Could not open the file picker.');
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      final existing = await widget.store.payslips();
+      if (!mounted) return;
+      if (existing.any((slip) => slip.period.start == _period.start)) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Replace saved payslip?'),
+            content: const Text('This pay period already has a payslip.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Replace'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (replace != true) {
+          setState(() => _saving = false);
+          return;
+        }
+      }
+      await widget.store.savePayslip(
+        SavedPayslip(
+          _period,
+          _readAmount(_net.text)!,
+          _file?.name ?? '',
+          _file?.bytes == null ? '' : base64Encode(_file!.bytes!),
+        ),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _notice('Could not save this payslip. Check available device storage.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Add payslip')),
+    body: Form(
+      key: _form,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          ListTile(
+            title: const Text('Period ending'),
+            subtitle: Text(displayDate(_period.end)),
+            trailing: const Icon(Icons.calendar_today_outlined),
+            onTap: _saving
+                ? null
+                : () async {
+                    final date = await showDatePicker(
+                      context: context,
+                      initialDate: _period.end,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2100),
+                    );
+                    if (mounted && date != null)
+                      setState(() => _period = PayPeriod.containing(date));
+                  },
+          ),
+          TextFormField(
+            controller: _net,
+            enabled: !_saving,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Net pay shown on payslip',
+              prefixText: '£',
+            ),
+            validator: (text) => _readAmount(text ?? '') == null
+                ? 'Enter the payslip net pay'
+                : null,
+          ),
+          ListTile(
+            onTap: _saving ? null : _pick,
+            leading: const Icon(Icons.attach_file),
+            title: Text(
+              _file?.name ?? 'Attach original PDF or image (optional)',
+            ),
+          ),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: const Text('Save payslip'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _PayslipDetail extends StatefulWidget {
+  const _PayslipDetail({required this.slip});
+  final SavedPayslip slip;
+
+  @override
+  State<_PayslipDetail> createState() => _PayslipDetailState();
+}
+
+class _PayslipDetailState extends State<_PayslipDetail> {
+  Uint8List? _file;
+  PdfControllerPinch? _pdf;
+
+  @override
+  void initState() {
+    super.initState();
+    final slip = widget.slip;
+    if (slip.encodedFile.isNotEmpty) {
+      _file = base64Decode(slip.encodedFile);
+      if (!kIsWeb && slip.name.toLowerCase().endsWith('.pdf')) {
+        _pdf = PdfControllerPinch(document: PdfDocument.openData(_file!));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pdf?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slip = widget.slip;
+    final file = _file;
+    final pdf = _pdf;
+    return Scaffold(
+      appBar: AppBar(title: Text('Payslip · ${displayDate(slip.period.end)}')),
+      body: Column(
+        children: [
+          PayAccentCard(
+            child: ListTile(
+              title: const Text('Actual take-home'),
+              subtitle: Text(
+                payMoney(slip.net),
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('View estimate for this period'),
+          ),
+          if (pdf != null)
+            Expanded(child: PdfViewPinch(controller: pdf))
+          else if (file != null && slip.name.toLowerCase().endsWith('.pdf'))
+            OutlinedButton(
+              onPressed: () {
+                try {
+                  openPayslipPdf(file);
+                } catch (_) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Could not open the original PDF.'),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Open original PDF'),
+            )
+          else if (file != null)
+            Expanded(
+              child: InteractiveViewer(
+                child: Center(
+                  child: Image.memory(
+                    file,
+                    errorBuilder: (_, _, _) =>
+                        const Text('Could not display this image'),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
