@@ -301,6 +301,7 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                           'Rest-day working',
                           estimate.total(estimate.restDays),
                           subtitle: _worked(estimate.restDays.length),
+                          onTap: () => _editRestDays(estimate),
                         ),
                         if (estimate.sundays.isNotEmpty)
                           _amount(
@@ -360,15 +361,87 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
     ),
   );
 
+  Future<void> _editRestDays(PayEstimate estimate) async {
+    final excluded = {...estimate.excludedRestDays};
+    final recorded = estimate.recordedRestDays.toList();
+    final selected = await showDialog<Set<String>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Edit rest days worked'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Tick the dates you actually worked. This changes this pay estimate only.',
+              ),
+              if (recorded.isEmpty)
+                const ListTile(
+                  title: Text('No completed rest-day shifts found'),
+                ),
+              for (final turn in recorded)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(displayDate(turn.duty.date)),
+                  subtitle: Text(payMoney(turn.amount)),
+                  value: !excluded.contains(payDateKey(turn.duty.date)),
+                  onChanged: (checked) => update(() {
+                    final date = payDateKey(turn.duty.date);
+                    if (checked == true) {
+                      excluded.remove(date);
+                    } else {
+                      excluded.add(date);
+                    }
+                  }),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: recorded.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, excluded),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    try {
+      await widget.store.saveExcludedRestDays(estimate.period, selected);
+      if (mounted) _select(_period);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save your rest-day adjustment.'),
+        ),
+      );
+    }
+  }
+
   static String _worked(int days) =>
       '$days ${days == 1 ? 'day' : 'days'} worked';
 
   static String _minutes(int minutes) => '${minutes ~/ 60}h ${minutes % 60}m';
 
-  Widget _amount(String label, double amount, {String? subtitle}) {
+  Widget _amount(
+    String label,
+    double amount, {
+    String? subtitle,
+    VoidCallback? onTap,
+  }) {
     final colors = Theme.of(context).colorScheme;
     return ListTile(
       title: Text(label),
+      onTap: onTap,
       subtitle: subtitle == null
           ? null
           : Align(
@@ -390,9 +463,18 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                 ),
               ),
             ),
-      trailing: Text(
-        payMoney(amount),
-        style: const TextStyle(fontWeight: FontWeight.bold),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            payMoney(amount),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          if (onTap != null) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.edit_outlined, size: 18),
+          ],
+        ],
       ),
     );
   }

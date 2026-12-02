@@ -56,6 +56,14 @@ class PayStore {
     changes.value++;
   }
 
+  String _restDayKey(PayPeriod period) =>
+      _key('excluded-rest-days.${payDateKey(period.start)}');
+
+  Future<void> saveExcludedRestDays(PayPeriod period, Set<String> dates) async {
+    await _prefs.setStringList(_restDayKey(period), dates.toList()..sort());
+    changes.value++;
+  }
+
   Future<PayEstimate?> estimate(PayPeriod period) async {
     final history = await rates();
     if (history.isEmpty || history.first.effective.isAfter(period.start)) {
@@ -92,6 +100,7 @@ class PayStore {
       if (turn.isPayableAt(now)) turns.add(turn);
     }
     final deductions = rateFor(period.end);
+    final excluded = await _prefs.getStringList(_restDayKey(period));
     return PayEstimate(
       period,
       turns,
@@ -101,6 +110,7 @@ class PayStore {
       deductions.other,
       deductions.safetyBrief,
       deductions.taxCode,
+      excludedRestDays: excluded?.toSet() ?? {},
     );
   }
 }
