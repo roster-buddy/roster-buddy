@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import '../../core/models/duty.dart';
 import '../../core/models/duty_type.dart';
 
+String payDateKey(DateTime date) => date.toIso8601String().substring(0, 10);
+
 String payMoney(num value) {
   final parts = value.abs().toStringAsFixed(2).split('.');
   final whole = parts.first.replaceAllMapped(
@@ -187,17 +189,30 @@ PayTurn calculatePayTurn(
 class PayEstimate {
   const PayEstimate(
     this.period,
-    this.turns,
+    this.rosteredTurns,
     this.basic,
     this.brass,
     this.pension,
     this.other,
     this.safetyBrief,
-    this.taxCode,
-  );
+    this.taxCode, {
+    this.excludedRestDays = const {},
+  });
 
   final PayPeriod period;
-  final List<PayTurn> turns;
+  final List<PayTurn> rosteredTurns;
+  final Set<String> excludedRestDays;
+
+  List<PayTurn> get turns => rosteredTurns
+      .where(
+        (turn) =>
+            !turn.restDay ||
+            !excludedRestDays.contains(payDateKey(turn.duty.date)),
+      )
+      .toList();
+
+  Iterable<PayTurn> get recordedRestDays =>
+      rosteredTurns.where((turn) => turn.restDay);
   final double basic, brass, pension, other, safetyBrief;
   final String taxCode;
 

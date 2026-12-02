@@ -148,5 +148,20 @@ void main() {
     expect(estimate.restDays.length, 3);
     expect(estimate.sundays.length, 1);
     expect(payMoney(estimate.taxable), '£7,026.00');
+    final adjusted = PayEstimate(
+      estimate.period,
+      turns,
+      5000,
+      500,
+      250,
+      5,
+      10,
+      '1257L',
+      excludedRestDays: {'2026-10-12'},
+    );
+    expect(adjusted.recordedRestDays.length, 3);
+    expect(adjusted.restDays.length, 2);
+    expect(adjusted.sundays.length, 1);
+    expect(payMoney(adjusted.taxable), '£6,426.00');
   });
 }
