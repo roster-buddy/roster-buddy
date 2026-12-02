@@ -1,10 +1,16 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/formatters/roster_date_format.dart';
 import '../../core/models/duty.dart';
+import '../../core/models/duty_type.dart';
 import '../../core/services/duty_resolver.dart';
 import 'roster_pay.dart';
+import 'timesheet_overtime_rows.dart';
+import '../smart_scan/smart_scan_local_engine.dart';
+import '../smart_scan/smart_scan_page_text_reconstructor.dart';
 
 class OvertimeTimesheetSection extends StatefulWidget {
   const OvertimeTimesheetSection({
@@ -20,13 +26,17 @@ class OvertimeTimesheetSection extends StatefulWidget {
   State<OvertimeTimesheetSection> createState() => _OvertimeTimesheetSectionState();
 }
 
-typedef _OvertimeEntry = ({Duty duty, int minutes, String signature});
+typedef _OvertimeEntry = ({
+  Duty duty, Duty booking, String source, int minutes, String signature,
+  int? amendedMinutes, DateTime? deferredUntil,
+});
 
 class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   final _prefs = SharedPreferencesAsync();
   final _saving = <String>{};
   final _confirmed = <String>{};
   late Future<List<_OvertimeEntry>> _entries = _load();
+  bool _scanning = false;
 
   String _key(Duty duty) =>
       'pay.${widget.userId}.timesheet-confirmed.${payDateKey(duty.date)}';
@@ -44,43 +54,164 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   Future<List<_OvertimeEntry>> _load() async {
     final now = DateTime.now();
     final start = DateTime(now.year, now.month, now.day - 55);
-    Map<String, Duty> base = {};
     Map<String, Duty> allocated = {};
     final duties = await DutyResolver().getResolvedDutiesForRange(
       start, now,
-      onRosterVersions: (baseline, allocations) {
-        base = baseline;
-        allocated = allocations;
-      },
+      onRosterVersions: (_, allocations) => allocated = allocations,
     );
     final entries = <_OvertimeEntry>[];
     for (final entry in duties.entries) {
       final duty = entry.value;
-      if (duty.rawText != 'edited_times' || !dutyFinishedAt(duty, now)) continue;
-      final measured = measurePayTurn(duty, base[entry.key], allocated[entry.key]);
-      if (measured.overtime == 0) continue;
-      final signature = '${duty.bookOn}|${duty.bookOff}|${measured.overtime}';
-      if (await _prefs.getString(_key(duty)) != signature) {
-        entries.add((duty: duty, minutes: measured.overtime, signature: signature));
+      final booking = allocated[entry.key];
+      if (duty.rawText != 'edited_times' || !dutyFinishedAt(duty, now) ||
+          booking == null || !booking.dutyType.countsAsWorking) continue;
+      final bookedMinutes = dutyMinutes(booking);
+      final actualMinutes = dutyMinutes(duty);
+      if (bookedMinutes == null || actualMinutes == null || actualMinutes <= bookedMinutes) continue;
+      final minutes = actualMinutes - bookedMinutes;
+      final signature = '${duty.bookOn}|${duty.bookOff}|${booking.bookOn}|${booking.bookOff}|$minutes';
+      final key = _key(duty);
+      final saved = await _prefs.getStringList('$key.review');
+      if (saved == null &&
+          await _prefs.getString(key) == '${duty.bookOn}|${duty.bookOff}|$minutes') {
+        continue;
       }
+      final review = saved != null && saved.length == 4 && saved[0] == signature ? saved : null;
+      if (review != null && (review[1] == 'confirmed' || review[1] == 'denied')) continue;
+      entries.add((
+        duty: duty, booking: booking, source: switch (booking.source.name) {
+          'fortyEightHour' => '48-hour', 'sevenDay' => '7-day', _ => '10-day',
+        },
+        minutes: minutes, signature: signature,
+        amendedMinutes: int.tryParse(review?[3] ?? ''),
+        deferredUntil: review?[1] == 'pending' ? DateTime.tryParse(review![2]) : null,
+      ));
     }
     return entries..sort((a, b) => b.duty.date.compareTo(a.duty.date));
   }
 
-  Future<void> _confirm(_OvertimeEntry entry) async {
+  void _notice(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<bool> _save(_OvertimeEntry entry, String status, [String detail = '']) async {
     final key = _key(entry.duty);
+    if (_saving.contains(key)) return false;
     setState(() => _saving.add(key));
     try {
-      await _prefs.setString(key, entry.signature);
-      if (mounted) setState(() => _confirmed.add(key));
+      await _prefs.setStringList('$key.review', [
+        entry.signature,
+        status,
+        status == 'pending' ? detail : '',
+        status == 'amended' ? detail : entry.amendedMinutes?.toString() ?? '',
+      ]);
+      if (mounted) setState(() {
+        if (status == 'confirmed' || status == 'denied') _confirmed.add(key);
+        else _entries = _load();
+      });
+      return true;
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save timesheet confirmation.')),
-        );
-      }
+      _notice('Could not save the overtime review.');
+      return false;
     } finally {
       if (mounted) setState(() => _saving.remove(key));
+    }
+  }
+
+  Future<void> _review(_OvertimeEntry entry) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(child: ListView(shrinkWrap: true, children: [
+        for (final (value, label) in [
+          ('confirmed', 'Confirm on timesheet'), ('denied', 'Deny entry'),
+          ('amended', 'Amend overtime minutes'), ('pending', 'Keep pending until next Tuesday'),
+          ('manager', 'Follow up with manager'),
+        ])
+          ListTile(title: Text(label), onTap: () => Navigator.pop(context, value)),
+      ])),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'amended') {
+      var value = (entry.amendedMinutes ?? entry.minutes).toString();
+      final form = GlobalKey<FormState>();
+      final amendment = await showDialog<String>(context: context, builder: (context) =>
+        AlertDialog(
+          title: const Text('Amend overtime under review'),
+          // Payroll review and the roster record are independent.
+          content: Form(key: form, child: TextFormField(
+            initialValue: value, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Overtime minutes'),
+            onChanged: (text) => value = text,
+            validator: (text) {
+              final minutes = int.tryParse(text?.trim() ?? '');
+              return minutes == null || minutes < 0 || minutes >= 1440
+                  ? 'Enter between 0 and 1439 minutes.' : null;
+            },
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            FilledButton(onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(context, value.trim());
+            }, child: const Text('Save amendment')),
+          ],
+        ));
+      if (mounted && amendment != null) await _save(entry, action, amendment);
+    } else if (action == 'pending' || action == 'manager') {
+      if (action == 'manager') {
+        final uri = Uri.parse('mailto:?subject=${Uri.encodeComponent('Overtime query · ${displayDate(entry.duty.date)}')}'
+            '&body=${Uri.encodeComponent('Please can you check my overtime for ${displayDate(entry.duty.date)}? '
+                'The ${entry.source} sheet booked me off at ${entry.booking.bookOff}. '
+                'My recorded book-off was ${entry.duty.bookOff}, with ${entry.amendedMinutes ?? entry.minutes} overtime minutes to check.')}');
+        try {
+          if (!await launchUrl(uri, webOnlyWindowName: '_self')) _notice('Could not open your email app.');
+        } catch (_) {
+          _notice('Could not open your email app.');
+        }
+      }
+      if (mounted) {
+        await _save(entry, 'pending', followingTuesday(DateTime.now()).toIso8601String());
+      }
+    } else {
+      await _save(entry, action);
+    }
+  }
+
+  Future<void> _scan(List<_OvertimeEntry> pending) async {
+    setState(() => _scanning = true);
+    try {
+      final picked = await FilePicker.pickFiles(type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'], withData: true);
+      if (!mounted || picked == null) return;
+      final file = picked.files.single;
+      final bytes = file.bytes;
+      if (bytes == null) throw StateError('Missing file data');
+      final pages = file.name.toLowerCase().endsWith('.pdf')
+          ? await SmartScanEngine.recognisePdf(bytes: bytes, fileName: file.name)
+          : [await SmartScanEngine.recogniseImage(bytes: bytes, fileName: file.name)];
+      if (!mounted) return;
+      final rows = {
+        for (final page in pages)
+          ...timesheetOvertimeRows(page.fullText),
+        for (final page in pages)
+          ...timesheetOvertimeRows(SmartScanPageTextReconstructor.reconstruct(page)),
+      };
+      var matched = 0;
+      for (final entry in pending) {
+        if (!mounted) return;
+        final candidates = rows.where((row) => row.date == payDateKey(entry.duty.date)).toList();
+        if ((entry.amendedMinutes == null || entry.amendedMinutes == entry.minutes) &&
+            candidates.length == 1 && candidates.single.plannedOn == entry.booking.bookOn &&
+            candidates.single.plannedOff == entry.booking.bookOff &&
+            candidates.single.workedOn == entry.duty.bookOn &&
+            candidates.single.workedOff == entry.duty.bookOff &&
+            await _save(entry, 'confirmed')) matched++;
+      }
+      _notice('$matched overtime ${matched == 1 ? 'entry' : 'entries'} confirmed. Unmatched entries stay pending.');
+    } catch (_) {
+      _notice('Could not read this timesheet. You can still review entries manually.');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
     }
   }
 
@@ -95,7 +226,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Overtime to confirm', style: Theme.of(context).textTheme.titleLarge),
-          const Text('Check your recorded overtime against Tuesday’s timesheet.'),
+          const Text('Check recorded overtime against Tuesday’s timesheet.'),
+          if (pending.isNotEmpty && SmartScanEngine.isSupported)
+            OutlinedButton.icon(
+              onPressed: _scanning ? null : () => _scan(pending),
+              icon: const Icon(Icons.upload_file),
+              label: Text(_scanning ? 'Reading timesheet…' : 'Upload timesheet'),
+            ),
           if (snapshot.connectionState == ConnectionState.waiting)
             const LinearProgressIndicator()
           else if (snapshot.hasError)
@@ -105,12 +242,12 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           else
             for (final entry in pending)
               Card(
-                child: CheckboxListTile(
-                  value: false,
-                  onChanged: _saving.contains(_key(entry.duty))
-                      ? null : (_) => _confirm(entry),
-                  title: Text('${displayDate(entry.duty.date)} · ${entry.minutes ~/ 60}h ${entry.minutes % 60}m overtime'),
-                  subtitle: Text('Book-off ${entry.duty.bookOff} · Confirmed on timesheet'),
+                child: ListTile(
+                  onTap: _saving.contains(_key(entry.duty)) || _scanning ? null : () => _review(entry),
+                  title: Text('${displayDate(entry.duty.date)} · ${entry.amendedMinutes ?? entry.minutes} min overtime'),
+                  subtitle: Text('${entry.source} book-off ${entry.booking.bookOff} · Recorded ${entry.duty.bookOff}\n'
+                      'Check Tuesday ${displayDate(entry.deferredUntil ?? followingTuesday(entry.duty.date))}'),
+                  trailing: const Icon(Icons.chevron_right),
                 ),
               ),
           const SizedBox(height: 16),
