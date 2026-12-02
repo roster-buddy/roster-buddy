@@ -206,11 +206,15 @@ class PayEstimate {
     this.safetyBrief,
     this.taxCode, {
     this.excludedRestDays = const {},
+    this.manualOvertimeMinutes,
+    this.manualOvertimeRate = 0,
   });
 
   final PayPeriod period;
   final List<PayTurn> rosteredTurns;
   final Set<String> excludedRestDays;
+  final int? manualOvertimeMinutes;
+  final double manualOvertimeRate;
 
   List<PayTurn> get turns => rosteredTurns
       .where(
@@ -231,7 +235,15 @@ class PayEstimate {
       turns.where((turn) => turn.overtimeMinutes > 0).toList();
   double total(Iterable<PayTurn> turns) =>
       turns.fold(0.0, (sum, turn) => sum + turn.amount);
-  double get gross => basic + safetyBrief + total(turns);
+  int get overtimeMinutes => manualOvertimeMinutes ??
+      overtime.fold<int>(0, (sum, turn) => sum + turn.overtimeMinutes);
+
+  double get overtimePay => manualOvertimeMinutes == null
+      ? total(overtime)
+      : overtimeMinutes * manualOvertimeRate / 60;
+
+  double get gross => basic + safetyBrief + overtimePay +
+      total(turns.where((turn) => turn.overtimeMinutes == 0));
   double get taxable => math.max(0.0, gross - brass - pension);
 
   bool get supportsNet =>

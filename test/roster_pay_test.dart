@@ -178,5 +178,14 @@ void main() {
     expect(adjusted.restDays.length, 2);
     expect(adjusted.sundays.length, 1);
     expect(payMoney(adjusted.taxable), '£6,426.00');
+    final edited = PayEstimate(
+      estimate.period, turns, 5000, 500, 250, 5, 10, '1257L',
+      excludedRestDays: {'2026-10-12'},
+      manualOvertimeMinutes: 90,
+      manualOvertimeRate: 60,
+    );
+    expect(edited.overtimeMinutes, 90);
+    expect(payMoney(edited.overtimePay), '£90.00');
+    expect(payMoney(edited.taxable), '£6,200.00');
   });
 }
