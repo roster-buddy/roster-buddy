@@ -201,6 +201,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _checkingNotices = false;
   DateTime? _lastRosterNotice;
   bool _noticesInitialised = false;
+  Set<String> _activeTrainingConflicts = {};
 
   final GlobalKey<_CalendarPageState> _calendarKey =
       GlobalKey<_CalendarPageState>();
@@ -350,12 +351,18 @@ class _HomeScreenState extends State<HomeScreen> {
       } catch (_) {
         // A Base Roster setup check must not hide other pending actions.
       }
+      final trainingConflicts = rosterUpdates.where((notice) => notice.needsRescheduling);
+      final newTrainingConflict = trainingConflicts.where(
+        (notice) => !_activeTrainingConflicts.contains(notice.date),
+      ).firstOrNull;
+      _activeTrainingConflicts = trainingConflicts.map((notice) => notice.date).toSet();
       if (mounted && rosterUpdates.isNotEmpty) {
         final latest = rosterUpdates.first.receivedAt;
-        if ((!_noticesInitialised || _lastRosterNotice == null || latest.isAfter(_lastRosterNotice!))) {
-          final leaveUpdate = rosterUpdates.where((notice) =>
+        if (newTrainingConflict != null || !_noticesInitialised ||
+            _lastRosterNotice == null || latest.isAfter(_lastRosterNotice!)) {
+          final leaveUpdate = newTrainingConflict ?? rosterUpdates.where((notice) =>
               notice.receivedAt == latest &&
-              (notice.needsInvestigation || notice.kind == 'leave_confirmed')).firstOrNull;
+              (notice.needsInvestigation || notice.isConfirmation || notice.kind.endsWith('_not_shown'))).firstOrNull;
           _rosterBanner.show(context,
             message: leaveUpdate != null
                 ? '${leaveUpdate.title}. ${leaveUpdate.needsInvestigation ? 'Open the bell to follow up.' : 'Open the bell for details.'}'
@@ -863,8 +870,10 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
       final driver = await driverNumberEmailLine();
       if (!mounted) return;
       final uri = _rosterBuddyMailUri(
-        subject: 'Annual leave follow-up - $date',
-        body: 'Please can you confirm my annual leave for $date?\n\n'
+        subject: notice.needsRescheduling ? 'Reschedule ${notice.sheetDutyLabel} - $date' : 'Annual leave follow-up - $date',
+        body: notice.needsRescheduling
+            ? 'Please can you reschedule my ${notice.sheetDutyLabel} on $date? I have annual leave that day.\n\n$driver'
+            : 'Please can you confirm my annual leave for $date?\n\n'
             'The ${notice.source} sheet shows ${notice.sheetDutyLabel.toLowerCase()} '
             'for this date.\n\n$driver',
       );

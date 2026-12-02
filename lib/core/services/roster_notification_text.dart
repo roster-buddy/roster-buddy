@@ -24,6 +24,15 @@ class RosterNotificationText {
     final shortDate = '${day.day}/${day.month}/${(day.year % 100).toString().padLeft(2, '0')}';
     if (kind == 'leave_conflict') return 'Annual leave not shown on $shortDate';
     if (kind == 'leave_confirmed') return 'Annual leave confirmed on $shortDate';
+    final specialism = switch (kind) {
+      'route_refresh_confirmed' || 'route_refresh_not_shown' => 'Route refresh',
+      'traction_training_confirmed' || 'traction_training_not_shown' => 'Traction training',
+      _ => null,
+    };
+    if (specialism != null) {
+      final status = kind.endsWith('_confirmed') ? 'confirmed' : 'not shown';
+      return '$specialism $status on $shortDate';
+    }
     return '${label(code, type)} ${kind == 'changed' ? 'updated' : 'allocated'} on $shortDate';
   }
 

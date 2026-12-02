@@ -19,7 +19,9 @@ class RosterUpdateCard extends StatelessWidget {
               : Theme.of(context).colorScheme.onSurface,
         )),
       const SizedBox(height: 8),
-      if (notice.needsInvestigation)
+      if (notice.needsRescheduling)
+        const Text('This duty overlaps your annual leave. Contact Rosters to reschedule it.')
+      else if (notice.needsInvestigation)
         Text(
           'The ${notice.source} sheet shows ${notice.sheetDutyLabel.toLowerCase()} '
           'for this date. Your recorded annual leave has been kept. '
@@ -33,7 +35,7 @@ class RosterUpdateCard extends StatelessWidget {
       if (notice.needsInvestigation && onFollowUp != null)
         OutlinedButton.icon(onPressed: onFollowUp, icon: const Icon(Icons.email_outlined),
           label: const Text('Follow up with Rosters')),
-      if (notice.needsInvestigation && notice.sheetShowsWorking)
+      if (notice.needsInvestigation && !notice.needsRescheduling && notice.sheetShowsWorking)
         FilledButton.icon(onPressed: onUseShift, icon: const Icon(Icons.work_outline),
           label: const Text('Use rostered shift')),
     ]),
