@@ -9,6 +9,21 @@ enum DutySpecialism {
   final String label;
   final DutyType dutyType;
 
+  String get noticeKey => switch (this) {
+    routeRefresh => 'route_refresh',
+    tractionTraining => 'traction_training',
+  };
+
+  bool matchesSheet(String? code, String? turn, String? type) {
+    final amendment = code?.trim().toUpperCase();
+    return switch (this) {
+      routeRefresh => amendment == 'RR' ||
+          (amendment != 'TT' && (type == 'working' || type == 'training') &&
+              const {'221', '222', '225'}.contains(turn?.trim())),
+      tractionTraining => amendment == 'TT',
+    };
+  }
+
   String remarksWith(String notes) =>
       notes.trim().isEmpty ? label : '$label\n${notes.trim()}';
 }

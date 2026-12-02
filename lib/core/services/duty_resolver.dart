@@ -253,6 +253,7 @@ class DutyResolver {
     DateTime endDate, {
     void Function(Map<String, Duty> base, Map<String, Duty> allocated)?
         onRosterVersions,
+    void Function(Set<String> dates)? onRecordedLeaveDates,
   }) async {
     final DateTime start = DateTime(
       startDate.year,
@@ -496,6 +497,15 @@ class DutyResolver {
           explicitlyAvailableSundayDates: explicitlyAvailableSundayDates,
         );
       }
+    }
+
+    if (onRecordedLeaveDates != null) {
+      onRecordedLeaveDates({
+        for (final duty in duties)
+          if (duty.source == RosterSource.annualLeave &&
+              duty.dutyType == DutyType.annualLeave)
+            _databaseDate(duty.date),
+      });
     }
 
     final List<dynamic> manualDutyResponse = responses[4] as List<dynamic>;

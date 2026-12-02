@@ -1,3 +1,4 @@
+import 'package:roster_buddy/core/models/duty.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/core/services/roster_update_service.dart';
@@ -76,6 +77,37 @@ void main() {
        manualLeaveDates: {'2026-11-05'});
     expect(notices.single.source, '48HR');
     expect(notices.single.kind, 'leave_confirmed');
+  });
+
+  test('manual specialisms confirm only a matching code or recognised turn', () {
+    for (final source in ['10_day', '7_day', '48_hour']) {
+      final sheet = {...row('2319', '2026-11-02T12:00:00Z', source: source),
+        'duty_type': 'training'};
+      RosterUpdateNotice notice(DutySpecialism option, Map<String, dynamic> changes) =>
+        RosterUpdateService.fromRows(
+          [{...sheet, ...changes}], payrollNumber: '52319',
+          since: DateTime.utc(2026, 11, 2),
+          manualSpecialisms: {'2026-11-05': option},
+        ).single;
+      expect(notice(DutySpecialism.routeRefresh, {'turn_number': '221'}).kind,
+        'route_refresh_confirmed');
+      expect(notice(DutySpecialism.tractionTraining, {'amendment_code': 'TT'}).kind,
+        'traction_training_confirmed');
+      expect(notice(DutySpecialism.tractionTraining, {'amendment_code': 'TC'}).kind,
+        'traction_training_not_shown');
+    }
+  });
+
+  test('training on leave asks for rescheduling and a later sheet can resolve it', () {
+    final training = {...row('2319', '2026-11-02T12:00:00Z'),
+      'duty_type': 'training', 'amendment_code': 'TC'};
+    List<RosterUpdateNotice> notices(List<Map<String, dynamic>> rows) =>
+      RosterUpdateService.fromRows(rows, payrollNumber: '52319',
+        since: DateTime.utc(2026, 11, 2), annualLeaveDates: {'2026-11-05'});
+    expect(notices([training]).single.needsRescheduling, isTrue);
+    expect(notices([training, {...training, 'source': '48_hour',
+      'duty_type': 'annual_leave', 'amendment_code': 'ALD'}])
+        .any((notice) => notice.needsRescheduling), isFalse);
   });
 
   test('allocating a conflict retains the sheet type, turn and overnight hours', () {

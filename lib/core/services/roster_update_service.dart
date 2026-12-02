@@ -16,7 +16,10 @@ class RosterUpdateNotice {
   final String? amendmentCode;
   final String kind;
   String get viewKey => '${documentId ?? ''}|$date|$source|${receivedAt.toUtc().toIso8601String()}';
-  String get title => RosterNotificationText.title(date, amendmentCode, dutyType, needsInvestigation ? 'leave_conflict' : kind);
+  bool get needsRescheduling => kind == 'training_leave_conflict';
+  String get title => needsRescheduling
+      ? 'Reschedule $sheetDutyLabel on ${date.split('-').reversed.join('/')}'
+      : RosterNotificationText.title(date, amendmentCode, dutyType, needsInvestigation ? 'leave_conflict' : kind);
   Duty? get rosteredDuty {
     final dateValue = DateTime.tryParse(date);
     final sourceValue = const {'10D': RosterSource.tenDay, '7D': RosterSource.sevenDay, '48HR': RosterSource.fortyEightHour}[source];
@@ -33,9 +36,20 @@ class RosterUpdateNotice {
   bool get sheetShowsWorking =>
       const {'working', 'training', 'medical'}.contains(dutyType);
 
-  String get sheetDutyLabel => RosterNotificationText.label(amendmentCode, dutyType);
+  String get sheetDutyLabel {
+    if (DutySpecialism.tractionTraining.matchesSheet(amendmentCode, turn, dutyType)) return 'traction training';
+    if (DutySpecialism.routeRefresh.matchesSheet(amendmentCode, turn, dutyType)) return 'route refresh';
+    return RosterNotificationText.label(amendmentCode, dutyType);
+  }
+
+  static bool isTrainingDuty(String? code, String? turn, String? type) =>
+      type == 'training' ||
+      DutySpecialism.values.any((option) => option.matchesSheet(code, turn, type));
+  bool get isConfirmation => kind.endsWith('_confirmed');
   String get detail => kind == 'leave_confirmed'
       ? '$source confirms your annual leave'
+      : kind.endsWith('_not_shown')
+      ? '$source shows $sheetDutyLabel. Check the uploaded sheet or follow up with Rosters.'
       : RosterNotificationText.detail(source, start, finish, turn);
 }
 
@@ -66,12 +80,49 @@ class RosterUpdateService {
         .whereType<DateTime>().toList()..sort();
     final annualLeaveDates = <String>{};
     final manualLeaveDates = <String>{};
-    if (dates.isNotEmpty) {
-      final resolved = await DutyResolver().getResolvedDutiesForRange(dates.first, dates.last);
+    final manualSpecialisms = <String, DutySpecialism>{};
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final upcomingEnd = DateTime(now.year, now.month, now.day + 42);
+    final start = dates.isNotEmpty && dates.first.isBefore(today) ? dates.first : today;
+    final end = dates.isNotEmpty && dates.last.isAfter(upcomingEnd) ? dates.last : upcomingEnd;
+    Map<String, Duty> base = {};
+    Map<String, Duty> allocated = {};
+    final scheduledConflicts = <RosterUpdateNotice>[];
+    {
+      final resolved = await DutyResolver().getResolvedDutiesForRange(start, end,
+        onRosterVersions: (baseDuties, allocatedDuties) {
+          base = baseDuties;
+          allocated = allocatedDuties;
+        }, onRecordedLeaveDates: annualLeaveDates.addAll);
       for (final entry in resolved.entries) {
-        if (entry.value.dutyType == DutyType.annualLeave) {
+        final duty = entry.value;
+        if (duty.recordedSpecialism case final specialism? when duty.source == RosterSource.manual) {
+          manualSpecialisms[entry.key] = specialism;
+        }
+        if (duty.dutyType == DutyType.annualLeave || annualLeaveDates.contains(entry.key)) {
           annualLeaveDates.add(entry.key);
-          if (entry.value.source == RosterSource.manual) {
+          final scheduled = allocated[entry.key] ??
+              (duty.source == RosterSource.manual && duty.recordedSpecialism != null
+                  ? duty : base[entry.key]);
+          if (scheduled != null && !scheduled.date.isBefore(today) &&
+              (scheduled.recordedSpecialism != null || RosterUpdateNotice.isTrainingDuty(
+                scheduled.amendmentCode, scheduled.turnNumber, scheduled.dutyType.name,
+              ))) {
+            const labels = {RosterSource.baseRoster: 'Base roster', RosterSource.tenDay: '10D',
+              RosterSource.sevenDay: '7D', RosterSource.fortyEightHour: '48HR'};
+            scheduledConflicts.add(RosterUpdateNotice(
+              entry.key, today, labels[scheduled.source] ?? 'Roster',
+              scheduled.bookOn ?? '—', scheduled.bookOff ?? '—', scheduled.turnNumber ?? '',
+              needsInvestigation: true, dutyType: scheduled.dutyType.name,
+              amendmentCode: switch (scheduled.recordedSpecialism) {
+                DutySpecialism.routeRefresh => 'RR',
+                DutySpecialism.tractionTraining => 'TT',
+                null => scheduled.amendmentCode,
+              }, kind: 'training_leave_conflict',
+            ));
+          }
+          if (duty.source == RosterSource.manual && duty.dutyType == DutyType.annualLeave) {
             manualLeaveDates.add(entry.key);
           }
         }
@@ -95,7 +146,10 @@ class RosterUpdateService {
     final viewed = await client.from('roster_update_views').select('notice_key')
         .eq('user_id', user.id)
         .gt('received_at', cutoff.toUtc().toIso8601String());
-    return fromRows(rows, viewedKeys: viewed.map((row) => row['notice_key'] as String).toSet(), payrollNumber: payroll, since: cutoff, annualLeaveDates: annualLeaveDates, manualLeaveDates: manualLeaveDates, eventKinds: kinds, seenAt: DateTime.tryParse(profile?['roster_updates_seen_at']?.toString() ?? ''));
+    final notices = fromRows(rows, viewedKeys: viewed.map((row) => row['notice_key'] as String).toSet(), payrollNumber: payroll, since: cutoff, annualLeaveDates: annualLeaveDates, manualLeaveDates: manualLeaveDates, manualSpecialisms: manualSpecialisms, eventKinds: kinds, seenAt: DateTime.tryParse(profile?['roster_updates_seen_at']?.toString() ?? ''));
+    final existingConflicts = notices.where((n) => n.needsRescheduling).map((n) => n.date).toSet();
+    return [...notices, ...scheduledConflicts.where((n) => !existingConflicts.contains(n.date))]
+      ..sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
   }
 
   Future<void> markViewed(List<RosterUpdateNotice> viewed) async {
@@ -115,11 +169,13 @@ class RosterUpdateService {
     required String? payrollNumber, required DateTime since,
     Set<String> annualLeaveDates = const {},
     Set<String> manualLeaveDates = const {},
+    Map<String, DutySpecialism> manualSpecialisms = const {},
     Map<String, String> eventKinds = const {},
     DateTime? seenAt,
     Set<String> viewedKeys = const {},
   }) {
     final notices = <String, RosterUpdateNotice>{};
+    final latestByDate = <String, RosterUpdateNotice>{};
     const labels = {'10_day': '10D', '7_day': '7D', '48_hour': '48HR'};
     const priority = {'10D': 1, '7D': 2, '48HR': 3};
     const nonLeaveTypes = {
@@ -138,27 +194,38 @@ class RosterUpdateService {
       if (received == null || !received.isAfter(since) || source == null || DateTime.tryParse(date) == null) continue;
       final type = row['duty_type']?.toString();
       final manualLeave = manualLeaveDates.contains(date);
-      final notice = RosterUpdateNotice(date, received, source, clock(row['book_on']), clock(row['book_off']), row['turn_number']?.toString() ?? '',
+      final specialism = manualSpecialisms[date];
+      final code = row['amendment_code']?.toString();
+      final turn = row['turn_number']?.toString() ?? '';
+      final specialismKind = specialism == null ? null
+          : specialism.matchesSheet(code, turn, type)
+              ? '${specialism.noticeKey}_confirmed'
+              : type != null && type != 'unknown' ? '${specialism.noticeKey}_not_shown' : null;
+      final trainingConflict = (annualLeaveDates.contains(date) || manualLeave) &&
+          RosterUpdateNotice.isTrainingDuty(code, turn, type);
+      final notice = RosterUpdateNotice(date, received, source, clock(row['book_on']), clock(row['book_off']), turn,
         documentId: row['document_id']?.toString(),
         dutyType: type ?? 'working',
-        amendmentCode: row['amendment_code']?.toString(),
-        kind: manualLeave && type == 'annual_leave'
+        amendmentCode: code,
+        kind: trainingConflict ? 'training_leave_conflict' : manualLeave && type == 'annual_leave'
             ? 'leave_confirmed'
-            : eventKinds['${row['document_id']}|$date'] ?? 'allocated',
-        needsInvestigation: manualLeave
+            : specialismKind ?? eventKinds['${row['document_id']}|$date'] ?? 'allocated',
+        needsInvestigation: trainingConflict || (manualLeave
             ? nonLeaveTypes.contains(type)
             : annualLeaveDates.contains(date) &&
-                const {'working', 'training', 'medical'}.contains(type),
+                const {'working', 'training', 'medical'}.contains(type)),
       );
-      final key = manualLeave ? date : '$date|$source';
-      final previous = notices[key];
-      if (previous == null ||
+      bool takesPrecedence(RosterUpdateNotice? previous) => previous == null ||
           priority[source]! > priority[previous.source]! ||
-          (source == previous.source && received.isAfter(previous.receivedAt))) {
-        notices[key] = notice;
-      }
+          (source == previous.source && received.isAfter(previous.receivedAt));
+
+      if (takesPrecedence(latestByDate[date])) latestByDate[date] = notice;
+      final key = manualLeave || specialism != null ? date : '$date|$source';
+      if (takesPrecedence(notices[key])) notices[key] = notice;
     }
-    return notices.values.where((notice) => notice.needsInvestigation ||
+    return notices.values.where((notice) =>
+        !notice.needsRescheduling || identical(latestByDate[notice.date], notice))
+      .where((notice) => notice.needsInvestigation ||
         !((seenAt != null && !notice.receivedAt.isAfter(seenAt)) ||
           viewedKeys.contains(notice.viewKey))).toList()..sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
   }
