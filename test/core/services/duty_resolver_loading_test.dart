@@ -47,8 +47,11 @@ void main() {
             {'duty_date': '2026-12-02', 'source': 'base_roster', 'duty_type': 'working',
               'turn_number': '225', 'driver_number': '3524'},
           ] : path.endsWith('manual_duties') ? [
-            {'duty_date': '2026-12-02', 'duty_type': 'rest_day'},
+            {'duty_date': '2026-12-02', 'duty_type': 'rest_day', 'display_source': 'base'},
+            {'duty_date': '2026-12-03', 'duty_type': 'rest_day'},
           ] : path.endsWith('document_duties') ? [
+            {'duty_date': '2026-12-02', 'source': '48_hour', 'duty_type': 'working',
+              'turn_number': '209', 'payroll_number': '21910', 'book_on': '13:37', 'book_off': '23:11'},
             {'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '204', 'payroll_number': '21910', 'book_on': '04:25', 'book_off': '12:58'},
             {'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
@@ -63,11 +66,15 @@ void main() {
       authOptions: const AuthClientOptions(autoRefreshToken: false));
     try {
       await client.auth.signInWithPassword(email: 'fixture@example.test', password: 'fixture');
+      String? baselineType;
       final result = await DutyResolver(supabase: client)
-          .getResolvedDutiesForRange(DateTime(2026, 11, 23), DateTime(2026, 12, 9))
+          .getResolvedDutiesForRange(DateTime(2026, 11, 23), DateTime(2026, 12, 9),
+            onRosterVersions: (base, _) => baselineType = base['2026-12-02']?.dutyType.name)
           .timeout(const Duration(seconds: 8));
       expect(reads, 11);
-      expect(result['2026-12-02']?.dutyType.name, 'restDay');
+      expect(baselineType, 'restDay');
+      expect(result['2026-12-02']?.turnNumber, '209');
+      expect(result['2026-12-03']?.dutyType.name, 'restDay');
       expect(result['2026-12-09']?.turnNumber, '225');
       expect(result['2026-12-09']?.isRouteRefresh, isTrue);
       expect(result['2026-11-25']?.turnNumber, '204');

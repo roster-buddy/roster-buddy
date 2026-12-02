@@ -402,9 +402,22 @@ class DutyResolver {
       duties, responses[7] as List<_BaseRosterCycle>, rosterStart, end,
     );
 
+    final List<dynamic> manualDutyResponse = responses[4] as List<dynamic>;
     if (onRosterVersions != null) {
+      final base = Map<String, Duty>.of(resolveByDate(
+        duties.where((duty) => duty.source == RosterSource.baseRoster),
+      ));
+      // Edits displayed as BASE replace the projected duty for pay comparisons.
+      final baseEdits = _latestManualDutiesByDate(
+        manualDutyResponse.whereType<Map<String, dynamic>>().where(
+          (row) => row['display_source'] == 'base' && row['duty_type'] != 'annual_leave',
+        ),
+      ).map(_manualDutyFromRow);
+      for (final duty in baseEdits) {
+        base[_databaseDate(duty.date)] = duty;
+      }
       onRosterVersions(
-        resolveByDate(duties.where((duty) => duty.source == RosterSource.baseRoster).toList()),
+        Map<String, Duty>.unmodifiable(base),
         resolveByDate(duties.where((duty) => duty.source == RosterSource.tenDay ||
           duty.source == RosterSource.sevenDay || duty.source == RosterSource.fortyEightHour).toList()),
       );
@@ -507,8 +520,6 @@ class DutyResolver {
             _databaseDate(duty.date),
       });
     }
-
-    final List<dynamic> manualDutyResponse = responses[4] as List<dynamic>;
 
     duties.addAll(
       _latestManualDutiesByDate(manualDutyResponse).map(_manualDutyFromRow),
