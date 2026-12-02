@@ -407,13 +407,14 @@ class DutyResolver {
       final base = Map<String, Duty>.of(resolveByDate(
         duties.where((duty) => duty.source == RosterSource.baseRoster),
       ));
-      // Approved swaps and edits displayed as BASE replace the projected duty.
+      // Approved swaps and BASE rest days override the projected pay baseline.
+      // A working edit displayed as BASE can contain the allocated duty times.
       final baseEdits = _latestManualDutiesByDate(
         manualDutyResponse.whereType<Map<String, dynamic>>().where(
           (row) {
             final remarks = row['remarks']?.toString() ?? '';
             return (row['display_source'] == 'base' &&
-                    row['duty_type'] != 'annual_leave') ||
+                    row['duty_type'] == 'rest_day') ||
                 row['manual_change_type'] == 'moved_rest_day' ||
                 (row['manual_change_type'] == 'manual_change' &&
                     (remarks.startsWith('Agreed Rest Day move') ||
