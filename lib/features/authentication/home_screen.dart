@@ -1,3 +1,4 @@
+import '../pay/overtime_timesheet_section.dart';
 import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
 import '../upload/depot_documents_page.dart';
@@ -783,6 +784,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
   List<RosterUpdateNotice> _rosterUpdates = [];
   PendingBaseRosterSetup? _baseRosterSetup;
   bool _isLoading = true;
+  int _overtimeRefreshVersion = 0;
   String? _errorMessage;
   List<Map<String, dynamic>> _dueLeaveReminders = [];
   List<AnnualLeaveRequest> _requests = <AnnualLeaveRequest>[];
@@ -952,6 +954,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
   Future<void> _load() async {
     setState(() {
       _isLoading = true;
+      _overtimeRefreshVersion++;
       _errorMessage = null;
     });
 
@@ -2322,6 +2325,12 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 16),
+              if (Supabase.instance.client.auth.currentUser case final user?)
+                OvertimeTimesheetSection(
+                  key: ValueKey(user.id),
+                  userId: user.id,
+                  refreshVersion: _overtimeRefreshVersion,
+                ),
               if (_baseRosterSetup case final action?) ...[
                 Card(
                   child: Padding(
