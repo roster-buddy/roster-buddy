@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -93,32 +94,52 @@ class HomePayCard extends StatefulWidget {
   State<HomePayCard> createState() => _HomePayCardState();
 }
 
-class _HomePayCardState extends State<HomePayCard> {
+class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
+  late PayPeriod _period;
   late Future<PayEstimate?> _estimate;
+  Timer? _rollover;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     PayStore.changes.addListener(_refresh);
-    _estimate = _load();
+    _load();
   }
 
-  Future<PayEstimate?> _load() =>
-      PayStore(widget.userId).estimate(PayPeriod.containing(DateTime.now()));
+  void _load() {
+    final now = DateTime.now();
+    _period = PayPeriod.shownOnHome(now);
+    _estimate = PayStore(widget.userId).estimate(_period);
+    final day = _period.rolloverDay;
+    final midnight = DateTime(day.year, day.month, day.day);
+    _rollover?.cancel();
+    _rollover = Timer(midnight.difference(now), _refresh);
+  }
 
-  void _refresh() => setState(() => _estimate = _load());
+  void _refresh() => setState(_load);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        PayPeriod.shownOnHome(DateTime.now()).start != _period.start) {
+      _refresh();
+    }
+  }
 
   @override
   void didUpdateWidget(covariant HomePayCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.userId != widget.userId ||
         oldWidget.refreshVersion != widget.refreshVersion) {
-      _estimate = _load();
+      _load();
     }
   }
 
   @override
   void dispose() {
+    _rollover?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     PayStore.changes.removeListener(_refresh);
     super.dispose();
   }
@@ -127,10 +148,11 @@ class _HomePayCardState extends State<HomePayCard> {
   Widget build(BuildContext context) => FutureBuilder<PayEstimate?>(
     future: _estimate,
     builder: (context, snapshot) {
-      final estimate = snapshot.data;
+      final data = snapshot.data;
+      final estimate = data?.period.start == _period.start ? data : null;
       final net = estimate?.net;
       return PayAccentCard(
-        onTap: () => openPayCalculator(context),
+        onTap: () => openPayCalculator(context, period: _period),
         child: ListTile(
           leading: const Icon(Icons.payments_outlined, color: _green),
           title: const Text('Estimated take-home'),
@@ -147,7 +169,9 @@ class _HomePayCardState extends State<HomePayCard> {
                     : payMoney(net),
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
-              const Text('Current 4-week pay period'),
+              Text(
+                'Pay for ${displayDate(_period.start)} – ${displayDate(_period.end)}',
+              ),
             ],
           ),
           trailing: const Icon(Icons.chevron_right),

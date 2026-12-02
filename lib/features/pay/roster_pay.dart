@@ -28,6 +28,15 @@ class PayPeriod {
     );
   }
 
+  static PayPeriod shownOnHome(DateTime date) {
+    final current = containing(date);
+    final previous = current.offset(-1);
+    final day = DateTime.utc(date.year, date.month, date.day);
+    return day.isBefore(previous.rolloverDay) ? previous : current;
+  }
+
+  DateTime get rolloverDay => payday.add(const Duration(days: 1));
+
   DateTime get end => start.add(const Duration(days: 27));
   DateTime get payday => end.add(const Duration(days: 6));
 

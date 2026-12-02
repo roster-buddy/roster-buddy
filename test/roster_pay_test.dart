@@ -40,6 +40,21 @@ void main() {
     expect(period.offset(-1).end, DateTime.utc(2026, 10, 3));
   });
 
+  test('Home displays the previous period through the end of payday', () {
+    final previousEnd = DateTime.utc(2026, 11, 28);
+    for (final day in [
+      DateTime(2026, 11, 29),
+      DateTime(2026, 12, 2),
+      DateTime(2026, 12, 4, 23, 59, 59),
+    ]) {
+      expect(PayPeriod.shownOnHome(day).end, previousEnd);
+    }
+    expect(
+      PayPeriod.shownOnHome(DateTime(2026, 12, 5)).start,
+      DateTime.utc(2026, 11, 29),
+    );
+  });
+
   test(
     'short spare duty has no carryover and longer allocation is counted once',
     () {
