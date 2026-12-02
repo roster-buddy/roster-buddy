@@ -339,6 +339,12 @@ class ManualDutyService {
       bookOff: bookOff,
     );
 
+    final specialism = originalDuty.recordedSpecialism;
+    final notes = remarks.trim();
+    final storedRemarks = specialism != null && notes.split('\n').first != specialism.label
+        ? specialism.remarksWith(notes)
+        : notes;
+
     await _supabase.from(_tableName).upsert(<String, dynamic>{
       'user_id': user.id,
       'duty_date': _databaseDate(date),
@@ -348,9 +354,7 @@ class ManualDutyService {
       'book_on': bookOn,
       'book_off': bookOff,
       'rostered_minutes': rosteredMinutes,
-      'remarks': remarks.trim().isEmpty
-          ? 'Manual duty time edit'
-          : remarks.trim(),
+      'remarks': storedRemarks.isEmpty ? 'Manual duty time edit' : storedRemarks,
       'original_source': _sourceName(originalDuty),
       'original_duty_type': _dutyTypeName(originalDuty),
       'original_turn_number': _clean(originalDuty.turnNumber),
