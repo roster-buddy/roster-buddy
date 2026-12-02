@@ -16,11 +16,13 @@ class OvertimeTimesheetSection extends StatefulWidget {
   const OvertimeTimesheetSection({
     required this.userId,
     required this.refreshVersion,
+    this.showUploadWhenEmpty = false,
     super.key,
   });
 
   final String userId;
   final int refreshVersion;
+  final bool showUploadWhenEmpty;
 
   @override
   State<OvertimeTimesheetSection> createState() => _OvertimeTimesheetSectionState();
@@ -243,9 +245,12 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           ),
           const SizedBox(height: 4),
           const Text('Check recorded overtime against Tuesday’s timesheet.'),
-          if (pending.isNotEmpty && SmartScanEngine.isSupported)
+          if ((pending.isNotEmpty || widget.showUploadWhenEmpty) &&
+              SmartScanEngine.isSupported)
             OutlinedButton.icon(
-              onPressed: _scanning ? null : () => _scan(pending),
+              onPressed: _scanning || !snapshot.hasData ||
+                  snapshot.connectionState == ConnectionState.waiting
+                  ? null : () => _scan(pending),
               icon: const Icon(Icons.upload_file),
               label: Text(_scanning ? 'Reading timesheet…' : 'Upload timesheet'),
             ),
