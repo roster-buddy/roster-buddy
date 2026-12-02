@@ -114,12 +114,17 @@ class PayTurn {
   bool isPayableAt(DateTime now) {
     if (!restDay && !sunday) return true;
 
+    return dutyFinishedAt(duty, now, allowUntimed: sunday);
+  }
+}
+
+bool dutyFinishedAt(Duty duty, DateTime now, {bool allowUntimed = false}) {
     final date = duty.date;
     final start = _timeMinutes(duty.bookOn);
     final end = _timeMinutes(duty.bookOff);
     if (start == null || end == null || start == end) {
       // Preserve the existing Sunday fallback for historical untimed duties.
-      return sunday &&
+      return allowUntimed &&
           DateTime(
             date.year,
             date.month,
@@ -135,7 +140,6 @@ class PayTurn {
       end % 60,
     );
     return !now.isBefore(bookOff);
-  }
 }
 
 int? _timeMinutes(String? time) {
@@ -157,12 +161,8 @@ int? dutyMinutes(Duty? duty, {bool preferRostered = false}) {
   return rostered != null && rostered > 0 ? rostered : null;
 }
 
-PayTurn calculatePayTurn(
-  Duty duty,
-  Duty? base,
-  Duty? allocation,
-  PayRates rates,
-) {
+({int? baseline, int? allocated, int? actual, bool restDay, bool sunday, int overtime})
+measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
   final working = duty.dutyType.countsAsWorking;
   final sunday = working && duty.date.weekday == DateTime.sunday;
   final restDay =
@@ -186,6 +186,13 @@ PayTurn calculatePayTurn(
       ? math.max(0, actual - baseline)
       : 0;
 
+  return (baseline: baseline, allocated: allocated, actual: actual,
+      restDay: restDay, sunday: sunday, overtime: overtime);
+}
+
+PayTurn calculatePayTurn(Duty duty, Duty? base, Duty? allocation, PayRates rates) {
+  final (:baseline, :allocated, :actual, :restDay, :sunday, :overtime) =
+      measurePayTurn(duty, base, allocation);
   return PayTurn(
     duty: duty,
     baselineMinutes: baseline,
