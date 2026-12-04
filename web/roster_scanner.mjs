@@ -655,8 +655,8 @@ export function readBaseRosterDay(attempts, combined, {blank = false, sunday = f
   }
   attempts.forEach(addFields);
   for (const value of combined) {
-    const compact = value.toUpperCase().replace(/[^0-9A-Z:.]/g, '')
-      .match(/^[A-Z]?(\d{1,2}[:.]?\d{2})(\d{1,2}[:.]?\d{2})(\d{1,2}[:.]?\d{2})([S5]P|\d{1,4})$/);
+    const compact = value.toUpperCase().replace(/[^0-9A-Z:.;]/g, '')
+        .match(/^[A-Z]?([0-9OD]{1,2}[:.;]?[0-9OD]{2})([0-9OD]{1,2}[:.;]?[0-9OD]{2})([0-9OD]{1,2}[:.;]?[0-9OD]{2})([S5]P|\d{1,4})$/);
     if (compact) addFields(compact.slice(1));
   }
 
@@ -845,6 +845,63 @@ async function retryBaseRosterDay(canvas, worker, check, cell) {
   }
 }
 
+// A full-page OCR reading is an independent source, but use only tokens
+// wholly inside the same printed duty cell. Never pull a neighbouring turn.
+export function baseRosterPositionedCellReading(lines, cell) {
+  const height = cell.bottom - cell.top;
+  const width = cell.right - cell.x;
+  const candidates = lines.filter(line => {
+    const y = (line.top + line.bottom) / 2;
+    return y > cell.top + height * .05 && y < cell.bottom - height * .05 &&
+      line.left >= cell.x - width * .025 &&
+      line.right <= cell.right + width * .025 &&
+      line.right > cell.x && line.left < cell.right &&
+      line.bottom - line.top <= height * 1.15;
+  }).sort((a, b) => a.left - b.left);
+  return candidates.map(line => line.text.trim()).join(' ');
+}
+
+// Only unresolved cells need this final pass. The original small crops can
+// clip the first or final digit when a camera has introduced slight skew.
+async function rereadBaseRosterCell(canvas, worker, check, cell) {
+  const readings = [];
+  const crop = document.createElement('canvas');
+  try {
+    for (const [psm, scale, inset, contrast] of [
+      ['7', 4, 1, 0], ['7', 5, 0, 26], ['13', 4, 2, 0], ['6', 4, 1, 20],
+    ]) {
+      check();
+      const left = Math.max(0, cell.x + inset);
+      const top = Math.max(0, cell.top + 1);
+      const width = Math.min(canvas.width - left, cell.right - left - inset);
+      const height = Math.min(canvas.height - top, cell.bottom - top - 1);
+      if (width <= 0 || height <= 0) continue;
+      crop.width = Math.ceil(width * scale) + 40;
+      crop.height = Math.ceil(height * scale) + 40;
+      const ctx = crop.getContext('2d');
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, crop.width, crop.height);
+      ctx.drawImage(canvas, left, top, width, height, 20, 20, width * scale, height * scale);
+      if (contrast) {
+        const raster = ctx.getImageData(0, 0, crop.width, crop.height);
+        flattenShadows(raster, contrast);
+        ctx.putImageData(raster, 0, 0);
+      }
+      await worker.setParameters({tessedit_pageseg_mode: psm,
+        tessedit_char_whitelist: '0123456789:.;SPspNnOoDdUuTtYy'});
+      const {data} = await worker.recognize(crop, {}, {text: true});
+      check();
+      readings.push(data.text.trim());
+    }
+    return readings;
+  } finally {
+    crop.width = 1;
+    crop.height = 1;
+    await worker.setParameters({tessedit_pageseg_mode: '7',
+      tessedit_char_whitelist: '0123456789:.;SPspNnOoDdUuTtYy'});
+  }
+}
+
 // Render the uncertain cell from the PDF at higher resolution so the retry
 // can recover source detail lost in the page-sized canvas.
 async function readBaseRosterPdfCell(page, viewport, cell, worker, check) {
@@ -888,7 +945,7 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   }
   if (first === null) return null;
   const table = ['WEEK | SUNDAY | MONDAY | TUESDAY | WEDNESDAY | THURSDAY | FRIDAY | SATURDAY'];
-  await worker.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789:.SPspNoDuty'});
+  await worker.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789:.;SPspNnOoDdUuTtYy'});
   try {
     for (const [index, row] of fields.entries()) {
       const alternate = compact[index];
@@ -899,15 +956,23 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
         const attempts = [row.slice(2 + day * 4, 6 + day * 4)];
         const whole = alternate[day + 2];
         const blank = isBlankBaseRosterCell(canvas, cell);
-        const options = {blank, sunday: day === 0};
-        let reading = readBaseRosterDay(attempts, whole, options);
+        // A blank Sunday is a rest day. A seemingly empty weekday on a
+        // photographed roster may just be faint print: don't silently drop it.
+        const options = {blank: blank && (!photo || day === 0), sunday: day === 0};
+        const readings = [whole, baseRosterPositionedCellReading(fullPage.lines, cell)]
+          .filter(Boolean);
+        let reading = readBaseRosterDay(attempts, readings, options);
         if (reading === '?') {
           const retry = await retryBaseRosterDay(canvas, worker, check, cell);
           attempts.push(...retry.attempts);
-          const readings = [whole, ...retry.whole];
+          readings.push(...retry.whole);
           reading = readBaseRosterDay(attempts, readings, options);
           if (reading === '?' && retrySource) {
             readings.push(await retrySource(cell));
+            reading = readBaseRosterDay(attempts, readings, options);
+          }
+          if (reading === '?') {
+            readings.push(...await rereadBaseRosterCell(canvas, worker, check, cell));
             reading = readBaseRosterDay(attempts, readings, options);
           }
         }

@@ -222,3 +222,25 @@ test('base roster line validation uses four different printed rows from page OCR
   const shifted = labels.map(l => ({...l, text: String(Number(l.text) + 34)}));
   assert.equal(baseRosterFirstLine(fields, compact, grid, shifted), 35);
 });
+
+
+test('unresolved base roster cells can use independent full-page reading and OCR clock confusions', async () => {
+  const {readBaseRosterDay, baseRosterPositionedCellReading} = await import('../web/roster_scanner.mjs');
+  const cell = {x: 100, right: 250, top: 20, bottom: 40};
+  const lines = [
+    {text:'13:37', left:102, right:135, top:23, bottom:36},
+    {text:'23:11', left:137, right:170, top:23, bottom:36},
+    {text:'09:34', left:172, right:207, top:23, bottom:36},
+    {text:'210', left:212, right:246, top:23, bottom:36},
+    {text:'999', left:252, right:290, top:23, bottom:36},
+    {text:'notes', left:102, right:140, top:43, bottom:56},
+  ];
+  const pageReading = baseRosterPositionedCellReading(lines, cell);
+  assert.equal(pageReading, '13:37 23:11 09:34 210');
+  assert.equal(readBaseRosterDay([['13:37','23:11','09:34','210']], [pageReading]),
+    '13:37 23:11 09:34 210');
+  assert.equal(readBaseRosterDay([['05:10','13:59','08:49','206']], ['O5;1013:59O8:49206']),
+    '05:10 13:59 08:49 206');
+  assert.equal(readBaseRosterDay([['13:37','23:11','09:34','210']], ['13:3723:1109:34211']), '?');
+  assert.equal(readBaseRosterDay([['13:37','23:11','09:35','210']], ['13:3723:1109:35210']), '?');
+});
