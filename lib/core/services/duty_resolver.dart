@@ -550,7 +550,7 @@ class DutyResolver {
     if (date == null) return true;
     for (final cycle in cycles) {
       if (date.isBefore(cycle.start)) continue;
-      return !isSupersededBaseCopy(row, cycle.activatedAt);
+      return !isSupersededBaseCopy(row, cycle.printed ? cycle.activatedAt : null);
     }
     return true;
   }).toList();
@@ -618,9 +618,15 @@ class DutyResolver {
           .eq('driver_number', rosterNumber);
       if (rows.isEmpty) continue;
       starts.add(start);
-      cycles.add(_BaseRosterCycle(DateTime.parse(start), rows.map(_dutyFromRow)));
+      cycles.add(_BaseRosterCycle(DateTime.parse(start), rows.map(_dutyFromRow),
+          activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
+          printed: false));
     }
-    return cycles;
+    // A newly activated roster replaces older schedules from its start date,
+    // including a previously scheduled future commencement.
+    return cycles.where((cycle) => !cycles.any((other) =>
+        other.start.isBefore(cycle.start) && other.activatedAt != null &&
+        cycle.activatedAt != null && other.activatedAt!.isAfter(cycle.activatedAt!))).toList();
   }
 
   static void _projectBaseRosters(
@@ -1575,7 +1581,7 @@ class DutyResolverException implements Exception {
 }
 
 class _BaseRosterCycle {
-  _BaseRosterCycle(this.start, Iterable<Duty> duties, {this.activatedAt}) {
+  _BaseRosterCycle(this.start, Iterable<Duty> duties, {this.activatedAt, this.printed = true}) {
     var lastDay = 0;
     for (final duty in duties) {
       final offset = _dayOffset(duty.date);
@@ -1588,6 +1594,7 @@ class _BaseRosterCycle {
 
   final DateTime start;
   final DateTime? activatedAt;
+  final bool printed;
   final days = <int, Duty>{};
   late final int length;
 
