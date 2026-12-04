@@ -86,6 +86,7 @@ class DutyResolver {
     }
 
     final duties = <Duty>[];
+    var cycles = <_BaseRosterCycle>[];
     final historyStart = _rosterHistoryStart(profile);
     if (historyStart == null || !_dateOnly(date).isBefore(historyStart)) {
       final dutyFilter = applicableDutyFilter(
@@ -108,7 +109,8 @@ class DutyResolver {
           ),
         ).map(_dutyFromRow),
       );
-      await _applyBaseRoster(duties, user.id, rosterNumber, date, date);
+      cycles = await _loadBaseRosters(user.id, rosterNumber, date);
+      _projectBaseRosters(duties, cycles, date, date);
     }
 
     if (driverNumber != null) {
@@ -231,7 +233,7 @@ class DutyResolver {
         .eq('duty_date', _databaseDate(date));
 
     final Map<String, dynamic>? latestManualDuty = _latestManualDutyForDate(
-      manualDutyResponse,
+      _excludeSupersededBaseCopies(manualDutyResponse, cycles),
     );
 
     if (latestManualDuty != null) {
@@ -398,11 +400,12 @@ class DutyResolver {
           .map(_dutyFromRow),
     );
 
-    _projectBaseRosters(
-      duties, responses[7] as List<_BaseRosterCycle>, rosterStart, end,
-    );
+    final cycles = responses[7] as List<_BaseRosterCycle>;
+    _projectBaseRosters(duties, cycles, rosterStart, end);
 
-    final List<dynamic> manualDutyResponse = responses[4] as List<dynamic>;
+    final manualDutyResponse = _excludeSupersededBaseCopies(
+      responses[4] as List<dynamic>, cycles,
+    );
     if (onRosterVersions != null) {
       final base = Map<String, Duty>.of(resolveByDate(
         duties.where((duty) => duty.source == RosterSource.baseRoster),
@@ -538,12 +541,31 @@ class DutyResolver {
     return resolveByDate(duties);
   }
 
-  Future<void> _applyBaseRoster(
-    List<Duty> duties, String userId, String? rosterNumber,
-    DateTime start, DateTime end,
-  ) async {
-    final cycles = await _loadBaseRosters(userId, rosterNumber, end);
-    _projectBaseRosters(duties, cycles, start, end);
+  // A manually imported BASE copy is not a permanent override. Once a
+  // newer printed roster is active, leave actual personal changes untouched.
+  static List<Map<String, dynamic>> _excludeSupersededBaseCopies(
+    Iterable<dynamic> rows, List<_BaseRosterCycle> cycles,
+  ) => rows.whereType<Map<String, dynamic>>().where((row) {
+    final date = DateTime.tryParse(row['duty_date']?.toString() ?? '');
+    if (date == null) return true;
+    for (final cycle in cycles) {
+      if (date.isBefore(cycle.start)) continue;
+      return !isSupersededBaseCopy(row, cycle.activatedAt);
+    }
+    return true;
+  }).toList();
+
+  static bool isSupersededBaseCopy(
+    Map<String, dynamic> row, DateTime? activatedAt,
+  ) {
+    if (activatedAt == null || row['display_source'] != 'base' ||
+        row['manual_change_type'] != 'manual_change' ||
+        !const ['working', 'rest_day'].contains(row['duty_type'])) return false;
+    final remarks = (row['remarks']?.toString() ?? '').toLowerCase();
+    if (remarks.contains('rest day move') || remarks.contains('mutual swap') ||
+        remarks.contains('rest day worked')) return false;
+    final updatedAt = DateTime.tryParse(row['updated_at']?.toString() ?? '');
+    return updatedAt != null && updatedAt.isBefore(activatedAt);
   }
 
   Future<List<_BaseRosterCycle>> _loadBaseRosters(
@@ -551,7 +573,7 @@ class DutyResolver {
   ) async {
     if (rosterNumber == null) return [];
     final activations = await _supabase.from('base_rosters')
-        .select('document_id, commencement_date, start_week_number, swap_partner_week_number, starts_with_line')
+        .select('document_id, commencement_date, start_week_number, swap_partner_week_number, starts_with_line, created_at')
         .eq('user_id', userId)
         .lte('commencement_date', _databaseDate(end))
         .order('commencement_date', ascending: false)
@@ -584,7 +606,8 @@ class DutyResolver {
         ).parse(pageText: pages.cast<String>());
         if (result.canImport) {
           starts.add(start);
-          cycles.add(_BaseRosterCycle(DateTime.parse(start), result.duties));
+          cycles.add(_BaseRosterCycle(DateTime.parse(start), result.duties,
+              activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
         }
         continue;
       }
@@ -1552,7 +1575,7 @@ class DutyResolverException implements Exception {
 }
 
 class _BaseRosterCycle {
-  _BaseRosterCycle(this.start, Iterable<Duty> duties) {
+  _BaseRosterCycle(this.start, Iterable<Duty> duties, {this.activatedAt}) {
     var lastDay = 0;
     for (final duty in duties) {
       final offset = _dayOffset(duty.date);
@@ -1564,6 +1587,7 @@ class _BaseRosterCycle {
   }
 
   final DateTime start;
+  final DateTime? activatedAt;
   final days = <int, Duty>{};
   late final int length;
 
