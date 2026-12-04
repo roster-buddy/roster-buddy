@@ -6,6 +6,31 @@ import 'package:roster_buddy/core/models/roster_source.dart';
 import 'package:roster_buddy/core/services/duty_resolver.dart';
 
 void main() {
+  test('new printed roster supersedes old BASE copies but keeps personal changes', () {
+    final activation = DateTime.parse('2026-12-04T19:37:23Z');
+    final copy = <String, dynamic>{
+      'display_source': 'base',
+      'manual_change_type': 'manual_change',
+      'duty_type': 'working',
+      'remarks': 'Imported from roster photo IMG_2038.jpeg',
+      'updated_at': '2026-10-29T07:38:53Z',
+    };
+    bool stale(Map<String, dynamic> row) =>
+        DutyResolver.isSupersededBaseCopy(row, activation);
+    expect(stale(copy), isTrue);
+    expect(stale({...copy, 'duty_type': 'rest_day'}), isTrue);
+    expect(stale({...copy, 'duty_type': 'annual_leave'}), isFalse);
+    expect(stale({...copy, 'duty_type': 'public_holiday'}), isFalse);
+    expect(stale({...copy, 'display_source': 'manual'}), isFalse);
+    expect(stale({...copy, 'manual_change_type': 'rest_day_worked'}), isFalse);
+    expect(stale({...copy, 'manual_change_type': 'moved_rest_day'}), isFalse);
+    expect(stale({...copy, 'remarks': 'Agreed Rest Day moved from 2026-12-17'}), isFalse);
+    expect(stale({...copy, 'remarks': 'Allocated following confirmed Rest Day move'}), isFalse);
+    expect(stale({...copy, 'remarks': 'Mutual swap'}), isFalse);
+    expect(stale({...copy, 'updated_at': '2026-12-05T10:00:00Z'}), isFalse);
+    expect(DutyResolver.isSupersededBaseCopy(copy, null), isFalse);
+  });
+
   test('filters 1000+ shared daily records by final four payroll digits', () {
     expect(
       DutyResolver.applicableDutyFilter(
