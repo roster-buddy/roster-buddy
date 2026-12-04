@@ -22,6 +22,9 @@ class SmartScanEngine {
 
   static void cancel() => local.SmartScanEngine.cancel();
 
+  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) =>
+      local.SmartScanEngine.recoverBaseRosterPages(pages);
+
   static Future<SmartScanResult> recogniseImage({
     required Uint8List bytes,
     required String fileName,

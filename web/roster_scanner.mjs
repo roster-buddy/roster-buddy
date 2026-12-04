@@ -724,6 +724,80 @@ export function corroborateBaseRosterDay(attempts, readings, day, references) {
   return reading;
 }
 
+// The depot's numbered base-roster duties have fixed timings within a
+// given day class and document. Recover a failed cell only from a clearly
+// read turn and an unambiguous reference in this same upload. Never use a
+// previous timetable, a recovered cell, a spare or a rest day as a source.
+export function recoverBaseRosterDayByTurn(attempts, readings, day, references) {
+  const votes = baseRosterFieldVotes(attempts, readings, day === 0);
+  const turns = [...votes[3]].sort((a,b) => b[1]-a[1]);
+  const [turn, count] = turns[0] || [];
+  if (!/^\d{3}$/.test(turn || '') || count < 2 ||
+      count - (turns[1]?.[1] || 0) < 2) return '?';
+  const dayClass = d => d === 0 ? 0 : d === 6 ? 2 : 1;
+  const matches = new Map();
+  for (const ref of references) {
+    if (dayClass(ref.day) !== dayClass(day)) continue;
+    const parsed = /^(\d{2}:\d{2}) (\d{2}:\d{2}) (\d{2}:\d{2}) (\d{3})$/.exec(ref.reading);
+    if (!parsed || parsed[4] !== turn) continue;
+    const [on, off, duration] = parsed.slice(1,4).map(v=>clockMinutes(v.replace(':','')));
+    if (duration <= 0 || duration > 720 || (off-on+1440)%1440 !== duration) continue;
+    if (!matches.has(ref.reading)) matches.set(ref.reading,new Set());
+    matches.get(ref.reading).add(ref.index);
+  }
+  // If even one directly read instance of the turn differs, do not copy.
+  if (matches.size !== 1) return '?';
+  const [reading, rows] = [...matches][0];
+  const referenceClocks = reading.split(' ').slice(0,3).map(v=>v.replace(':',''));
+  // With only one reference, also require a locally observed matching time
+  // or duration. With multiple matching rows, a verified turn can stand alone.
+  if (rows.size < 2 && !referenceClocks.some((v,i)=>votes[i].has(v))) return '?';
+  // A valid alternate complete local shift is evidence of a possible
+  // amendment or misread turn. Do not override it merely because of a match.
+  for (const [on] of votes[0]) for (const [off] of votes[1]) for (const [duration] of votes[2]) {
+    const mins=clockMinutes(duration);
+    if (mins>0 && mins<=720 && (clockMinutes(off)-clockMinutes(on)+1440)%1440===mins &&
+        [on,off,duration].some((v,i)=>v!==referenceClocks[i])) return '?';
+  }
+  return reading;
+}
+
+// Cross-check all original pages together, without retaining any roster
+// state between separate uploads. Only directly accepted cells are references.
+export function recoverBaseRosterPages(pages) {
+  const evidence = pages.map(page => {
+    try { return JSON.parse(page.baseRosterRecovery || 'null'); }
+    catch { return null; }
+  });
+  const references = evidence.flatMap(e=>e?.accepted || []);
+  return pages.map((page,p) => {
+    if (!evidence[p]) return page;
+    const table=page.fullText.split('\n');
+    for (const {index,day,attempts,readings} of evidence[p].unresolved) {
+      const rowIndex=1+index*2;
+      const cells=table[rowIndex]?.split(' | ');
+      if (cells?.length!==8) continue;
+      // Re-evaluate even page-local recoveries against the entire document,
+      // so a conflicting reference on another page restores the warning.
+      const recovered = recoverBaseRosterDayByTurn(attempts,readings,day,references);
+      if (recovered !== '?') {
+        cells[day+1]=recovered;
+      } else {
+        // Preserve the original stricter recovery only when no other
+        // directly accepted instance of its turn has conflicting times.
+        const strict = corroborateBaseRosterDay(attempts,readings,day,references);
+        const turn = strict.split(' ').at(-1);
+        const dayClass = d=>d===0?0:d===6?2:1;
+        const conflict = references.some(ref=>dayClass(ref.day)===dayClass(day) &&
+          ref.reading.split(' ').at(-1)===turn && ref.reading!==strict);
+        cells[day+1]=conflict?'?':strict;
+      }
+      table[rowIndex]=cells.join(' | ');
+    }
+    return {...page,fullText:table.join('\n')};
+  });
+}
+
 // Use independent page OCR and the cropped readings together. Count distinct
 // physical rows, not repeated readings of a single potentially misread label.
 export function baseRosterFirstLine(fields, compact, grid, positioned = [], extra = []) {
@@ -1116,7 +1190,7 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
           }
         }
         if (reading === '?') unresolved.push({index, day, attempts, readings});
-        else accepted.push({index, day, reading});
+        else accepted.push({index: first + index, day, reading});
         cells.push(reading);
       }
       table.push([first + index, ...cells].join(' | '));
@@ -1125,15 +1199,8 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   } finally {
     await worker.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
   }
-  for (const {index, day, attempts, readings} of unresolved) {
-    const recovered = corroborateBaseRosterDay(attempts, readings, day, accepted);
-    if (recovered === '?') continue;
-    const rowIndex = 1 + index*2;
-    const cells = table[rowIndex].split(' | ');
-    cells[day+1] = recovered;
-    table[rowIndex] = cells.join(' | ');
-  }
-  return {fullText: table.join('\n'), lines: [], confidence: fullPage.confidence};
+  return {fullText: table.join('\n'), lines: [], confidence: fullPage.confidence,
+    baseRosterRecovery: JSON.stringify({accepted, unresolved})};
 }
 
 async function recogniseBaseRosterBands(canvas, worker, check, session, fullPage) {
@@ -1581,7 +1648,8 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
     return pages;
   };
   try {
-    return JSON.stringify(await Promise.race([work(), stopped]));
+    const pages = await Promise.race([work(), stopped]);
+    return JSON.stringify(retryUpsideDown ? recoverBaseRosterPages(pages) : pages);
   } catch (error) {
     if (session.cancelled) throw error;
     throw new Error(error?.message || 'The scanner could not read this document. Try a clearer photo.');
@@ -1598,6 +1666,7 @@ if (typeof window !== 'undefined') {
   window.rosterScanDocument = (...args) => scanDocument(...args).catch(error =>
     JSON.stringify({error: error?.message || 'The scanner could not read this document.'}));
   window.rosterCancelScan = cancelScan;
+  window.rosterRecoverBaseRosterPages = encoded => JSON.stringify(recoverBaseRosterPages(JSON.parse(encoded)));
 }
 
 // Prepare a temporary JPEG for the free cloud scanner; the upload stays original.

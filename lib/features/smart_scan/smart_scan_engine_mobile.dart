@@ -26,6 +26,8 @@ class SmartScanEngine {
 
   static void cancel() {}
 
+  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) => pages;
+
   static bool get isSupported => Platform.isIOS || Platform.isAndroid;
 
   static Future<SmartScanResult> recogniseImage({

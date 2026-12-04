@@ -352,7 +352,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
             ));
             if (!mounted) return;
           }
-          _pages = scanned;
+          _pages = SmartScanEngine.recoverBaseRosterPages(scanned);
         } else {
           _pages = await SmartScanEngine.recogniseBaseRosterPdf(
             bytes: widget.upload.bytes,

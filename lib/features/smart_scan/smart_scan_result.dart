@@ -22,6 +22,7 @@ class SmartScanResult {
     this.documentHeading = '',
     this.alternateText = '',
     this.additionalReadings = const [],
+    this.baseRosterRecovery = '',
   });
 
   final String documentHeading;
@@ -29,6 +30,8 @@ class SmartScanResult {
   final String fullText;
   final String alternateText;
   final List<String> additionalReadings;
+  /// Private OCR evidence for recovery across pages of this one upload.
+  final String baseRosterRecovery;
   final List<SmartScanTextLine> lines;
 
   bool get hasText => fullText.trim().isNotEmpty;

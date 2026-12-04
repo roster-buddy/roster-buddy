@@ -14,6 +14,9 @@ external JSPromise<JSString> _scanDocument(
   JSBoolean detailedDailyReport,
 );
 
+@JS('rosterRecoverBaseRosterPages')
+external JSString _recoverBaseRosterPages(JSString encoded);
+
 @JS('rosterCancelScan')
 external void _cancelScan();
 
@@ -28,6 +31,27 @@ class SmartScanEngine {
   SmartScanEngine._();
   static bool get isSupported => true;
   static void cancel() => _cancelScan();
+
+  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) {
+    if (pages.every((p) => p.baseRosterRecovery.isEmpty)) return pages;
+    final encoded = jsonEncode(pages.map((page) => {
+      'fullText': page.fullText,
+      'baseRosterRecovery': page.baseRosterRecovery,
+    }).toList());
+    final recovered = jsonDecode(_recoverBaseRosterPages(encoded.toJS).toDart) as List;
+    return List.generate(pages.length, (index) {
+      final page = pages[index];
+      return SmartScanResult(
+        fullText: (recovered[index] as Map)['fullText'] as String,
+        lines: page.lines,
+        confidence: page.confidence,
+        documentHeading: page.documentHeading,
+        alternateText: page.alternateText,
+        additionalReadings: page.additionalReadings,
+        baseRosterRecovery: page.baseRosterRecovery,
+      );
+    });
+  }
 
   static Future<SmartScanResult> recogniseImage({
     required Uint8List bytes,
@@ -82,6 +106,7 @@ class SmartScanEngine {
             final page = value as Map<String, dynamic>;
             return SmartScanResult(
               fullText: page['fullText'] as String,
+              baseRosterRecovery: (page['baseRosterRecovery'] as String?) ?? '',
               alternateText: (page['alternateText'] as String?) ?? '',
               confidence: (page['confidence'] as num?)?.toDouble(),
               lines: (page['lines'] as List<dynamic>)
