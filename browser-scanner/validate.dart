@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:roster_buddy/core/services/printed_roster_identity.dart';
 import 'package:roster_buddy/core/models/document_type.dart';
 import 'package:roster_buddy/core/parser/daily_amendment_parser.dart';
+import 'package:roster_buddy/core/parser/base_roster_parser.dart';
+import 'package:roster_buddy/core/models/duty_type.dart';
 import 'package:roster_buddy/core/parser/document_classifier.dart';
 import 'package:roster_buddy/features/smart_scan/smart_scan_page_text_reconstructor.dart';
 import 'package:roster_buddy/features/smart_scan/smart_scan_result.dart';
@@ -91,5 +93,76 @@ Future<void> main() async {
     stdout.writeln(
       'PASS real browser OCR → parser → correct calendar records: ${fixture.path}',
     );
+  }
+  await validateBaseRosterPhotos();
+}
+
+
+Future<void> validateBaseRosterPhotos() async {
+  final directory = Directory('browser-scanner/.results/base-roster');
+  final files = directory.listSync().whereType<File>()
+      .where((f) => f.path.endsWith('.json')).toList();
+  if (files.length != 2 ||
+      !files.any((f) => f.path.endsWith('chromium.json')) ||
+      !files.any((f) => f.path.endsWith('webkit.json'))) {
+    throw StateError('Missing full base roster OCR from either browser');
+  }
+  for (final file in files) {
+    final fixture = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    final expected = fixture['expected'] as List;
+    final pages = (fixture['pages'] as List).map((item) {
+      return SmartScanResult(fullText: item['fullText'] as String, lines: const []);
+    }).toList();
+    if (expected.length != 54 || pages.length != 2 ||
+        (fixture['errors'] as List).isNotEmpty) {
+      throw StateError('Incomplete full-roster OCR: ' + file.path);
+    }
+    final text = pages.map(SmartScanPageTextReconstructor.reconstructBaseRoster).toList();
+    final start = DateTime(2026, 12, 13);
+    for (final (own, partner, partnerFirst) in <(int, int?, bool)>[
+      (1, null, false), (34, null, false),
+      (2, 5, false), (2, 5, true),
+    ]) {
+      final result = await BaseRosterParser(
+        commencementDate: start,
+        rosterNumber: '7101',
+        startWeekNumber: own,
+        swapPartnerWeekNumber: partner,
+        initialLine: partnerFirst ? BaseRosterInitialLine.swapPartner : BaseRosterInitialLine.driver,
+      ).parse(pageText: text);
+      if (!result.canImport || result.weeksDetected != 54 ||
+          result.duties.length != 378 || result.warnings.isNotEmpty) {
+        throw StateError('Base roster parser rejected ' + file.path + ': ' +
+          result.warnings.map((w) => w.message).join('; '));
+      }
+      final byDate = {for (final d in result.duties) d.date: d};
+      if (byDate.length != 378) throw StateError('Duplicate calendar dates');
+      for (var week = 0; week < 54; week++) {
+        final usePartner = partner != null && (week.isEven == partnerFirst);
+        final line = ((usePartner ? (partner ?? own) : own) - 1 + week) % 54;
+        final cells = expected[line]['cells'] as List;
+        for (var day = 0; day < 7; day++) {
+          final date = start.add(Duration(days: week * 7 + day));
+          final duty = byDate[date];
+          final cell = cells[day] as String;
+          if (duty == null) throw StateError('Missing duty on $date');
+          if (cell == 'No Duty') {
+            if (duty.dutyType != DutyType.restDay || duty.hasTimes) {
+              throw StateError('Incorrect rest day on $date');
+            }
+          } else {
+            final parts = cell.split(' ');
+            final hours = parts[2].split(':').map(int.parse).toList();
+            if (duty.dutyType != DutyType.working ||
+                duty.bookOn != parts[0] || duty.bookOff != parts[1] ||
+                duty.turnNumber != parts[3] ||
+                duty.rosteredMinutes != hours[0]*60 + hours[1]) {
+              throw StateError('Wrong duty on $date: expected $cell');
+            }
+          }
+        }
+      }
+    }
+    stdout.writeln('PASS ' + file.path + ': full base roster OCR -> 378 calendar entries, rotation and mutual swap');
   }
 }

@@ -5,6 +5,7 @@ import {readFile, mkdir, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {verifyBaseRosterPhotos} from './base-roster-fixture.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'browser-scanner/.results');
 await mkdir(output, {recursive: true});
@@ -200,6 +201,7 @@ try {
       assert.ok(stamp.size < 1000000);
       assert.ok(stamp.inkFraction > 0.005 && stamp.inkFraction < 0.15);
       console.log('PASS '+engine.name()+': stamp crop retains text and excludes roster body');
+      await verifyBaseRosterPhotos(page, engine.name(), output);
       const cancel = await page.evaluate(async bytes => {
         const scanner = await import('/roster_scanner.mjs');
         const reading = scanner.scanDocument(new Uint8Array(bytes),'photo.png',false);
