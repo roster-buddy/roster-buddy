@@ -681,19 +681,91 @@ export function readBaseRosterDay(attempts, combined, {blank = false, sunday = f
     turns[0][0]].join(' ');
 }
 
-function baseRosterFirstLine(fields, compact) {
-  const counts = new Map();
+// Use independent page OCR and the cropped readings together. Count distinct
+// physical rows, not repeated readings of a single potentially misread label.
+export function baseRosterFirstLine(fields, compact, grid, positioned = [], extra = []) {
+  const votes = new Map();
+  const add = (value, index) => {
+    if (!/^\d{1,2}$/.test(value.trim())) return;
+    const start = Number(value) - index;
+    if (start < 1 || start + fields.length - 1 > 54) return;
+    if (!votes.has(start)) votes.set(start, new Set());
+    votes.get(start).add(index);
+  };
   fields.forEach((row, index) => {
-    for (const value of new Set([row[0], compact[index][0]])) {
-      if (!/^\d{1,2}$/.test(value.trim())) continue;
-      const start = Number(value) - index;
-      if (start < 1 || start + fields.length - 1 > 54) continue;
-      counts.set(start, (counts.get(start) || 0) + 1);
-    }
+    for (const value of [row[0], compact[index][0], ...(extra[index] || [])]) add(value, index);
   });
-  const ranked = [...counts].sort((a, b) => b[1] - a[1]);
-  if (!ranked.length || ranked[0][1] < 4 || ranked[0][1] < (ranked[1]?.[1] || 0) * 2) return null;
+  if (grid) {
+    const {rows, dayWidth} = grid;
+    for (const line of positioned) {
+      // Only the printed number column and the upper (duty) row, never the
+      // four-digit identity or a clock in the Sunday column.
+      const match = /^\s*(\d{1,2})(?=\s|$)/.exec(line.text);
+      if (!match || line.left >= rows[0][0].x - dayWidth * .08) continue;
+      const centre = (line.top + line.bottom) / 2;
+      const index = rows.findIndex(([cell]) =>
+        centre >= cell.top - 2 && centre <= cell.bottom + 2);
+      if (index >= 0) add(match[1], index);
+    }
+  }
+  const ranked = [...votes].sort((a, b) => b[1].size - a[1].size);
+  if (!ranked.length || ranked[0][1].size < 4 ||
+      ranked[0][1].size < (ranked[1]?.[1].size || 0) * 2) return null;
   return ranked[0][0];
+}
+
+async function readBaseRosterLabels(canvas, worker, check, grid) {
+  // Tiny numbers at the far left were lost when the whole 30-column OCR
+  // tile was read. Give each printed number a large, isolated slot.
+  const result = grid.rows.map(() => []);
+  const tile = document.createElement('canvas');
+  const slotHeight = 96;
+  try {
+    for (const psm of ['6', '11']) {
+      await worker.setParameters({tessedit_pageseg_mode: psm, tessedit_char_whitelist: '0123456789'});
+      for (let start = 0; start < grid.rows.length; start += 12) {
+        check();
+        const section = grid.rows.slice(start, start + 12);
+        tile.width = 160;
+        tile.height = section.length * slotHeight;
+        const ctx = tile.getContext('2d');
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, tile.width, tile.height);
+        section.forEach(([cell], index) => {
+          const x = Math.max(0, Math.round(cell.x - grid.dayWidth * .47));
+          const width = Math.max(1, Math.round(cell.x - x - grid.dayWidth * .10));
+          const height = Math.max(1, cell.bottom - cell.top - 3);
+          const scale = Math.min(130 / width, 65 / height, 4);
+          ctx.drawImage(canvas, x, cell.top + 2, width, height,
+            12, index * slotHeight + 12, width * scale, height * scale);
+        });
+        const {data} = await worker.recognize(tile, {}, {text: true, blocks: true});
+        check();
+        const bySlot = new Map();
+        for (const block of data.blocks || []) {
+          for (const paragraph of block.paragraphs || []) {
+            for (const line of paragraph.lines || []) {
+              for (const word of line.words || []) {
+                if (!word.bbox || !/^\d{1,2}$/.test(word.text.trim())) continue;
+                const index = Math.floor((word.bbox.y0 + word.bbox.y1) / 2 / slotHeight);
+                if (index < 0 || index >= section.length) continue;
+                if (!bySlot.has(index)) bySlot.set(index, []);
+                bySlot.get(index).push(word.text.trim());
+              }
+            }
+          }
+        }
+        for (const [index, values] of bySlot) {
+          if (values.length === 1) result[start + index].push(values[0]);
+        }
+      }
+    }
+    return result;
+  } finally {
+    tile.width = 1;
+    tile.height = 1;
+    await worker.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+  }
 }
 
 function isBlankBaseRosterCell(canvas, {fields, top, bottom}) {
@@ -809,7 +881,11 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   if (!grid) return null;
   const fields = await readBaseRosterGrid(canvas, worker, check, grid, true);
   const compact = await readBaseRosterGrid(canvas, worker, check, grid, false);
-  const first = baseRosterFirstLine(fields, compact);
+  let first = baseRosterFirstLine(fields, compact, grid, fullPage.lines);
+  if (first === null) {
+    const extra = await readBaseRosterLabels(canvas, worker, check, grid);
+    first = baseRosterFirstLine(fields, compact, grid, fullPage.lines, extra);
+  }
   if (first === null) return null;
   const table = ['WEEK | SUNDAY | MONDAY | TUESDAY | WEDNESDAY | THURSDAY | FRIDAY | SATURDAY'];
   await worker.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789:.SPspNoDuty'});

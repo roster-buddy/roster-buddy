@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {baseRosterOrientationScore, canvasSize, countPayrollRosterRows, countStructuredRosterRows,
-  documentVerticalBounds, needsDetailedRosterPass, findBaseRosterPhotoGrid,
+  documentVerticalBounds, needsDetailedRosterPass, findBaseRosterPhotoGrid, baseRosterFirstLine,
   normaliseRecognition, repairBaseRosterLineNumbers} from '../web/roster_scanner.mjs';
 
 test('Base Roster orientation favours weekday columns over upside-down noise', () => {
@@ -204,4 +204,21 @@ test('photo grid recognises a two-page format without OCR weekday headings', () 
     assert.equal(grid.rows[0][3].top, start);
     assert.equal(grid.rows.at(-1)[3].bottom, start + (count - 1) * pitch + 17);
   }
+});
+
+
+test('base roster line validation uses four different printed rows from page OCR', () => {
+  const fields = Array.from({length: 8}, () => ['', '']);
+  const compact = fields.map(row => [...row]);
+  const grid = {dayWidth: 180, rows: fields.map((_, i) => [
+    {x: 80, top: 90 + 54 * i, bottom: 114 + 54 * i}
+  ])};
+  const labels = [0, 1, 4, 6].map(i => ({text: String(i + 1),
+    left: 12, top: 94 + 54 * i, bottom: 110 + 54 * i}));
+  assert.equal(baseRosterFirstLine(fields, compact, grid, labels), 1);
+  assert.equal(baseRosterFirstLine(fields, compact, grid, [...labels.slice(0, 1), ...labels.slice(0, 1), ...labels.slice(0, 1), ...labels.slice(0, 1)]), null);
+  const identities = labels.map(l => ({...l, text: '3456', top: l.top + 25, bottom: l.bottom + 25}));
+  assert.equal(baseRosterFirstLine(fields, compact, grid, identities), null);
+  const shifted = labels.map(l => ({...l, text: String(Number(l.text) + 34)}));
+  assert.equal(baseRosterFirstLine(fields, compact, grid, shifted), 35);
 });
