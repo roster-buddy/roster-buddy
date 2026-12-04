@@ -311,3 +311,25 @@ test('fixed turn recovery fills unreadable times only from consistent current-ro
   const conflict = {fullText:'HEADER',baseRosterRecovery:JSON.stringify({accepted:[{index:41,day:2,reading:'14:00 23:10 09:10 211'}],unresolved:[]})};
   assert.match(recoverBaseRosterPages([recoverBaseRosterPages([page1,page2])[0],page2,conflict])[0].fullText,/\?/);
 });
+
+
+test('raw photo recovery requires repeated complete duty readings or a verified fixed turn', async () => {
+  const {exactBaseRosterReading,resolveRawBaseRosterDay,recoverRawBaseRosterTurn,resolveRawBaseRosterIdentity}=await import('../web/roster_scanner.mjs');
+  const correct='06:20 14:50 08:30 207';
+  const raw=['062014500830207','06:2014:5008:30207','06:2014:5008:39207'];
+  assert.equal(exactBaseRosterReading(raw[0],false),correct);
+  assert.equal(exactBaseRosterReading(raw[2],false),null);
+  assert.equal(resolveRawBaseRosterDay(raw,1),correct);
+  assert.equal(resolveRawBaseRosterDay(raw.slice(0,1),1),'?');
+  assert.equal(resolveRawBaseRosterDay([...raw,'062014400820207'],1),'?');
+  const refs=[{index:4,day:1,reading:correct},{index:9,day:3,reading:correct}];
+  const damaged=['062014500839207','062014500831207','062014590830207'];
+  assert.equal(recoverRawBaseRosterTurn([],[],damaged,2,refs),correct);
+  assert.equal(recoverRawBaseRosterTurn([],[],damaged,6,refs),'?');
+  assert.equal(recoverRawBaseRosterTurn([],['062014400820207'],damaged,2,refs),'?');
+  assert.equal(recoverRawBaseRosterTurn([],[],damaged,2,[...refs,{index:12,day:4,reading:'06:20 14:40 08:20 207'}]),'?');
+  const labels=[{text:'7104',confidence:94},{text:'7104',confidence:96},{text:'7104',confidence:95},{text:'7109',confidence:79}];
+  assert.equal(resolveRawBaseRosterIdentity(labels),'7104');
+  assert.equal(resolveRawBaseRosterIdentity(labels.slice(0,2)),'?');
+  assert.equal(resolveRawBaseRosterIdentity([...labels,{text:'7109',confidence:96},{text:'7109',confidence:95}]),'?');
+});

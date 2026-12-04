@@ -773,13 +773,20 @@ export function recoverBaseRosterPages(pages) {
   return pages.map((page,p) => {
     if (!evidence[p]) return page;
     const table=page.fullText.split('\n');
-    for (const {index,day,attempts,readings} of evidence[p].unresolved) {
+    for (const {index,day,attempts,readings,rawReadings = []} of evidence[p].unresolved) {
       const rowIndex=1+index*2;
       const cells=table[rowIndex]?.split(' | ');
       if (cells?.length!==8) continue;
       // Re-evaluate even page-local recoveries against the entire document,
       // so a conflicting reference on another page restores the warning.
-      const recovered = recoverBaseRosterDayByTurn(attempts,readings,day,references);
+      const direct = resolveRawBaseRosterDay(rawReadings,day);
+      const rawRecovered = direct==='?' ? recoverRawBaseRosterTurn(attempts,readings,rawReadings,day,references) : direct;
+      // A raw direct reading is accepted only if it does not conflict with
+      // other directly observed timings for its exact numbered turn.
+      const turn=rawRecovered.split(' ').at(-1);
+      const dayClass=d=>d===0?0:d===6?2:1;
+      const rawConflict=rawRecovered!=='?' && /^\d{3}$/.test(turn) && references.some(ref=>dayClass(ref.day)===dayClass(day) && ref.reading.split(' ').at(-1)===turn && ref.reading!==rawRecovered);
+      const recovered = rawConflict ? '?' : rawRecovered!=='?' ? rawRecovered : recoverBaseRosterDayByTurn(attempts,readings,day,references);
       if (recovered !== '?') {
         cells[day+1]=recovered;
       } else {
@@ -1083,6 +1090,132 @@ async function readBaseRosterPdfCell(page, viewport, cell, worker, check) {
   }
 }
 
+// Re-read original, unflattened photo crops. Keep complete observed shifts
+// separate from field-vote combinations; the latter can create a plausible
+// but incorrect time by joining unrelated OCR errors.
+export function exactBaseRosterReading(value,sunday) {
+  const cleaned=value.toUpperCase().replace(/[\s:.;]/g,'');
+  const m=cleaned.match(/^(\d{4})(\d{4})(\d{4})(SP|\d{1,4})$/);
+  if(!m)return null;
+  const clocks=m.slice(1,4),turn=m[4];
+  if(turn!=='SP'&&!(sunday?/^[1-9]\d{0,3}$/:/^[1-9]\d{2}$/).test(turn))return null;
+  if(clocks.some(x=>+x.slice(0,2)>=24||+x.slice(2)>=60))return null;
+  const [on,off,duration]=clocks.map(x=>+x.slice(0,2)*60+ +x.slice(2));
+  if(duration<=0||duration>720||(off-on+1440)%1440!==duration)return null;
+  return [...clocks.map(v=>v.slice(0,2)+':'+v.slice(2)),turn==='SP'?'Sp':turn].join(' ');
+}
+
+export function resolveRawBaseRosterDay(readings,day) {
+  const counts=new Map();
+  for(const value of readings){const r=exactBaseRosterReading(value,day===0);if(r)counts.set(r,(counts.get(r)||0)+1)}
+  if(counts.size===1&&[...counts.values()][0]>=2)return [...counts.keys()][0];
+  return '?';
+}
+
+export function recoverRawBaseRosterTurn(attempts,readings,raw,day,references) {
+  const turnCounts=new Map();
+  for(const value of raw){
+    const m=value.toUpperCase().replace(/[\s:.;]/g,'').match(/^(\d{4})(\d{4})(\d{4})(\d{3})$/);
+    if(m)turnCounts.set(m[4],(turnCounts.get(m[4])||0)+1);
+  }
+  const ranked=[...turnCounts].sort((a,b)=>b[1]-a[1]);
+  if(!ranked.length||ranked[0][1]<2||ranked[0][1]-(ranked[1]?.[1]||0)<2)return '?';
+  const turn=ranked[0][0],dayClass=d=>d===0?0:d===6?2:1;
+  const matching=references.filter(r=>dayClass(r.day)===dayClass(day)&&r.reading.split(' ').at(-1)===turn);
+  const unique=new Set(matching.map(r=>r.reading));
+  if(unique.size!==1||new Set(matching.map(r=>r.index)).size<2)return '?';
+  const result=[...unique][0];
+  const exact=[...raw,...readings,...attempts.map(x=>x.join(' '))].map(v=>exactBaseRosterReading(v,day===0)).filter(Boolean);
+  if(exact.some(v=>v!==result))return '?';
+  return result;
+}
+
+export function resolveRawBaseRosterIdentity(readings) {
+  const m=new Map();
+  for(let r of readings){
+    if(!/^\d{4}$/.test(r.text)||r.confidence<70)continue;
+    const v=m.get(r.text)||[0,0];v[0]+=r.confidence;v[1]++;m.set(r.text,v);
+  }
+  const ranked=[...m].sort((a,b)=>b[1][0]-a[1][0]);
+  return ranked[0]&&ranked[0][1][1]>=3&&ranked[0][1][0]-(ranked[1]?.[1]?.[0]||0)>=80?ranked[0][0]:'?';
+}
+
+function baseRosterRawIdentityCrop(raw,cell,next,pitch,variant,shear,angle,scale){
+ const left=0,right=Math.round(cell.fields[0]-4),top=Math.round(cell.top+pitch*.29),bottom=Math.round(next-pitch*.025),w=right-left,h=bottom-top;
+ if (w < 5 || h < 5) return null;
+ const ctx=raw.getContext('2d'),r=ctx.getImageData(left,top,w,h),a=r.data,gray=[];
+ for(let i=0;i<a.length;i+=4)gray.push((a[i]+a[i+1]+a[i+2])/3);
+ const sorted=[...gray].sort((a,b)=>a-b),paper=sorted[Math.floor(sorted.length*.75)],ink=sorted[Math.floor(sorted.length*.06)],threshold=ink+(paper-ink)*variant;
+ const mask=gray.map(g=>g<threshold?0:255);
+ // Remove horizontal grid rules which span most of the printed label column.
+ for(let y=0;y<h;y++){let dark=0;for(let x=0;x<w;x++)if(mask[y*w+x]===0)dark++;if(dark>w*.67)for(let x=0;x<w;x++)mask[y*w+x]=255;}
+ // Remove the left/right edge lines, not glyphs in the middle of the band.
+ for(let x=0;x<w;x++){let dark=0;for(let y=0;y<h;y++)if(mask[y*w+x]===0)dark++;if(dark>h*.85)for(let y=0;y<h;y++)mask[y*w+x]=255;}
+ // Select the strongest band of text, ignoring remaining isolated pixels.
+ const rows=[];for(let y=0;y<h;y++){let count=0;for(let x=0;x<w;x++)if(mask[y*w+x]===0)count++;rows.push(count)}
+ let bestY=0,best=0;const band=Math.min(h,Math.round(pitch*.35));for(let y=0;y<h-band+1;y++){let score=rows.slice(y,y+band).reduce((a,b)=>a+b,0);if(score>best){best=score;bestY=y;}}
+ const local=document.createElement('canvas');local.width=w;local.height=band;const c=local.getContext('2d'),d=c.createImageData(w,band);
+ for(let y=0;y<band;y++)for(let x=0;x<w;x++){let at0=(bestY+y)*w+x;let val=mask[at0]===255?255:Math.max(0,Math.min(255,(gray[at0]-ink)*255/Math.max(1,paper-ink)));let at=(y*w+x)*4;d.data[at]=d.data[at+1]=d.data[at+2]=val;d.data[at+3]=255;}
+ c.putImageData(d,0,0);
+ const crop=document.createElement('canvas');crop.width=w*scale+60;crop.height=band*scale+60;const cc=crop.getContext('2d');cc.fillStyle='white';cc.fillRect(0,0,crop.width,crop.height);cc.translate(crop.width/2,crop.height/2);cc.rotate(angle);cc.transform(1,0,shear,1,0,0);cc.drawImage(local,-w*scale/2,-band*scale/2,w*scale,band*scale);return crop;
+}
+
+function baseRosterRawThresholdCrop(raw,x,y,right,bottom,scale,threshold,stretch=1){
+ x=Math.max(0,Math.round(x));y=Math.max(0,Math.round(y));right=Math.min(raw.width,Math.round(right));bottom=Math.min(raw.height,Math.round(bottom));
+ const w=right-x,h=bottom-y;if(w<5||h<5)return null;
+ const crop=document.createElement('canvas');crop.width=Math.ceil(w*scale*stretch)+40;crop.height=h*scale+40;const c=crop.getContext('2d');c.fillStyle='white';c.fillRect(0,0,crop.width,crop.height);c.drawImage(raw,x,y,w,h,20,20,w*scale*stretch,h*scale);const raster=c.getImageData(0,0,crop.width,crop.height),a=raster.data;
+ for(let i=0;i<a.length;i+=4){let g=(a[i]+a[i+1]+a[i+2])/3;let v=threshold?Math.max(0,Math.min(255,(g-threshold)*4+128)):g;a[i]=a[i+1]=a[i+2]=v;}
+ for(let row=20;row<crop.height-20;row++){let dark=0;for(let col=20;col<crop.width-20;col++)if(a[(row*crop.width+col)*4]<180)dark++;if(dark>(crop.width-40)*.8){for(let col=20;col<crop.width-20;col++){let i=(row*crop.width+col)*4;a[i]=a[i+1]=a[i+2]=255;}}}
+ c.putImageData(raster,0,0);return crop;
+}
+
+function baseRosterRawCellCrop(raw,cell,variant) {
+ const x=Math.max(0,cell.fields[0]-2),right=Math.min(raw.width,cell.fields[4]-1),y=Math.max(0,cell.top-1),bottom=Math.min(raw.height,cell.bottom+1),w=right-x,h=bottom-y;
+ if(w<5||h<5)return null;
+ const img=raw.getContext('2d').getImageData(x,y,w,h),g=Array.from({length:w*h},(_,i)=>(img.data[i*4]+img.data[i*4+1]+img.data[i*4+2])/3),sorted=[...g].sort((a,b)=>a-b),paper=sorted[Math.floor(sorted.length*.82)],ink=sorted[Math.floor(sorted.length*.08)];
+ const norm=g.map(v=>Math.max(0,Math.min(255,(v-ink)*255/Math.max(1,paper-ink)*variant)));
+ // Only remove long straight rules, not character strokes; compute from raw local contrast.
+ for(let yy=0;yy<h;yy++){let dark=0;for(let xx=0;xx<w;xx++)if(norm[yy*w+xx]<160)dark++;if(dark>w*.66)for(let xx=0;xx<w;xx++)norm[yy*w+xx]=255;}
+ for(let xx=0;xx<w;xx++){let dark=0;for(let yy=1;yy<h-1;yy++)if(norm[yy*w+xx]<165)dark++;if(dark>(h-2)*.83)for(let yy=0;yy<h;yy++)norm[yy*w+xx]=255;}
+ const source=document.createElement('canvas');source.width=w;source.height=h;const ctx=source.getContext('2d'),data=ctx.createImageData(w,h);for(let i=0;i<norm.length;i++){data.data[i*4]=data.data[i*4+1]=data.data[i*4+2]=norm[i];data.data[i*4+3]=255;}ctx.putImageData(data,0,0);return source;
+}
+
+async function readRawBaseRosterIdentity(raw,worker,check,grid,index,initial) {
+ const cell=grid.rows[index][0],next=grid.rows[index+1]?.[0]?.top??cell.top+grid.pitch;
+ const reads=[];
+ async function read(crop,psm){if(!crop)return;try{check();await worker.setParameters({tessedit_pageseg_mode:psm,tessedit_char_whitelist:'0123456789'});const {data}=await worker.recognize(crop);check();reads.push({text:data.text.trim(),confidence:data.confidence});}finally{crop.width=1;crop.height=1;}}
+ try {
+  for(const [v,psm,shear,angle,scale] of [[.52,'7',0,0,4],[.68,'7',0,0,4],[.6,'8',0,0,4],[.72,'7',-.15,-.02,5],[.45,'7',-.3,0,5],[.6,'7',-.2,-.05,5],[.52,'7',-.12,0,5],[.75,'7',0,0,6]]) {
+   await read(baseRosterRawIdentityCrop(raw,cell,next,grid.pitch,v,shear,angle,scale),psm);
+  }
+  let result=resolveRawBaseRosterIdentity(reads);
+  if(result==='?') {
+   for(const [th,top,psm,stretch] of [[120,0,'7',1.2],[145,-1,'7',1.2],[100,1,'7',1.2],[130,0,'13',1.2],[135,-3,'7',1],[145,-3,'7',1],[155,-1,'7',1],[150,-3,'13',1],[140,-2,'7',1.3],[155,-2,'7',1.3]]) {
+    await read(baseRosterRawThresholdCrop(raw,0,cell.bottom+top,cell.fields[0]-2,next-1,4,th,stretch),psm);
+   }
+   result=resolveRawBaseRosterIdentity(reads);
+  }
+  // A clean original grid consensus remains usable only if the raw pass
+  // has no competing high-confidence number.
+  if(result==='?' && /^\d{4}$/.test(initial[0]) && initial[0]===initial[1] &&
+     !reads.some(r=>r.confidence>=70 && /^\d{4}$/.test(r.text) && r.text!==initial[0])) return initial[0];
+  return result;
+ } finally {await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789:.;SPspNnOoDdUuTtYy'});}
+}
+
+async function readRawBaseRosterDay(raw,worker,check,cell) {
+ const reads=[];
+ try {
+  for(const [v,psm,sc,ang] of [[1,'7',3,0],[1.2,'7',4,0],[1.4,'13',4,0],[1.7,'7',4,-.02],[1.1,'7',5,.02],[1.3,'13',3,-.03]]) {
+   check();const source=baseRosterRawCellCrop(raw,cell,v);if(!source)continue;
+   const crop=document.createElement('canvas');crop.width=source.width*sc+40;crop.height=source.height*sc+40;
+   try {const c=crop.getContext('2d');c.fillStyle='white';c.fillRect(0,0,crop.width,crop.height);c.translate(crop.width/2,crop.height/2);c.rotate(ang);c.drawImage(source,-source.width*sc/2,-source.height*sc/2,source.width*sc,source.height*sc);await worker.setParameters({tessedit_pageseg_mode:psm,tessedit_char_whitelist:'0123456789:.;SPsp'});const {data}=await worker.recognize(crop);check();reads.push(data.text.trim());}
+   finally {crop.width=1;crop.height=1;source.width=1;source.height=1;}
+  }
+  return reads;
+ } finally {await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789:.;SPspNnOoDdUuTtYy'});}
+}
+
 // The printed identity sits below the roster line number. Read it alone
 // when the two grid OCR passes do not agree or have lost digits.
 export function resolveBaseRosterIdentity(initial, retries = []) {
@@ -1141,7 +1274,7 @@ async function retryBaseRosterIdentity(canvas, worker, check, grid, index) {
   }
 }
 
-export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, retrySource, photo = false) {
+export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, retrySource, photo = false, raw = null) {
   const grid = baseRosterGrid(canvas, fullPage.lines, photo);
   if (!grid) return null;
   const fields = await readBaseRosterGrid(canvas, worker, check, grid, true);
@@ -1153,12 +1286,13 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   }
   if (first === null) return null;
   const table = ['WEEK | SUNDAY | MONDAY | TUESDAY | WEDNESDAY | THURSDAY | FRIDAY | SATURDAY'];
-  const accepted = [], unresolved = [];
+  const accepted = [], unresolved = [], originalIdentities = [];
   await worker.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789:.;SPspNnOoDdUuTtYy'});
   try {
     for (const [index, row] of fields.entries()) {
       const alternate = compact[index];
       const identities = [row[1], alternate[1]];
+      originalIdentities.push(identities.map(v=>v.trim()));
       let identity = resolveBaseRosterIdentity(identities);
       if (identity === '?') {
         const retries = await retryBaseRosterIdentity(canvas, worker, check, grid, index);
@@ -1198,6 +1332,15 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
     }
   } finally {
     await worker.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+  }
+  if(raw) {
+    try {
+      // Read original pixels without the page-level shadow flattening.
+      for(const item of unresolved) item.rawReadings=await readRawBaseRosterDay(raw,worker,check,grid.rows[item.index][item.day]);
+      for(let index=0;index<grid.rows.length;index++) {
+        table[2+index*2]=await readRawBaseRosterIdentity(raw,worker,check,grid,index,originalIdentities[index]);
+      }
+    } finally {await worker.setParameters({tessedit_pageseg_mode:'3',tessedit_char_whitelist:''});}
   }
   return {fullText: table.join('\n'), lines: [], confidence: fullPage.confidence,
     baseRosterRecovery: JSON.stringify({accepted, unresolved})};
@@ -1464,6 +1607,9 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
     if (!isPdf) {
       const image = await imageCanvas(bytes, name);
       if (retryUpsideDown) {
+        const raw = document.createElement('canvas');
+        raw.width=image.width;raw.height=image.height;
+        raw.getContext('2d').drawImage(image,0,0);
         try {
           // Photographed paper is often grey rather than white. Normalise
           // local lighting before the grid's dark-rule projection and OCR.
@@ -1488,13 +1634,17 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
             const flipped = baseRosterOrientationScore(opposite) > baseRosterOrientationScore(upright);
             const selected = flipped ? opposite : upright;
             const source = flipped ? rotated : image;
-            const grid = await recogniseBaseRosterGrid(source, worker, check, selected, undefined, true);
+            const rawSource = flipped ? document.createElement('canvas') : raw;
+            if(flipped) {rawSource.width=raw.width;rawSource.height=raw.height;const c=rawSource.getContext('2d');c.translate(raw.width,raw.height);c.rotate(Math.PI);c.drawImage(raw,0,0);}
+            let grid;
+            try {grid = await recogniseBaseRosterGrid(source, worker, check, selected, undefined, true, rawSource);}
+            finally {if(flipped){rawSource.width=1;rawSource.height=1;}}
             const result = grid ?? repairBaseRosterLineNumbers(await recogniseBaseRosterBands(
               source, worker, check, session, selected));
             if (!result.fullText.trim()) throw new Error('No readable Base Roster text was found.');
             return [result];
           } finally { rotated.width = 1; rotated.height = 1; }
-        } finally { image.width = 1; image.height = 1; }
+        } finally { image.width = 1; image.height = 1; raw.width=1;raw.height=1; }
       }
       if (image.rosterPrepared && !detailedDailyReport) {
         await worker.setParameters({tessedit_pageseg_mode: '6'});
