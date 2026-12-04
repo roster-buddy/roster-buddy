@@ -333,3 +333,25 @@ test('raw photo recovery requires repeated complete duty readings or a verified 
   assert.equal(resolveRawBaseRosterIdentity(labels.slice(0,2)),'?');
   assert.equal(resolveRawBaseRosterIdentity([...labels,{text:'7109',confidence:96},{text:'7109',confidence:95}]),'?');
 });
+
+
+test('fixed turn recovery ignores synthetic clock combinations but not actual conflicting readings', async () => {
+  const {recoverFixedTurnFromLocalEvidence,recoverBaseRosterDayByTurn,recoverBaseRosterPages}=await import('../web/roster_scanner.mjs');
+  const correct='13:59 23:10 09:11 211';
+  const refs=[{index:3,day:4,reading:correct},{index:19,day:3,reading:correct},{index:29,day:5,reading:correct}];
+  const local=[['13:59','','09:11','211'],['14:00','23:10','','211'],['','','09:10','211']];
+  // 14:00 and 09:10 came from different noisy readings, not a complete duty.
+  assert.equal(recoverBaseRosterDayByTurn(local,[],1,refs),'?');
+  assert.equal(recoverFixedTurnFromLocalEvidence(local,[],[],[],1,refs),correct);
+  assert.equal(recoverFixedTurnFromLocalEvidence([...local,['14:00','23:10','09:10','211']],[],[],[],1,refs),'?');
+  assert.equal(recoverFixedTurnFromLocalEvidence(local,[],[],[],6,refs),'?');
+  assert.equal(recoverFixedTurnFromLocalEvidence(local,[],[],[],1,refs.slice(0,1)),'?');
+  assert.equal(recoverFixedTurnFromLocalEvidence(local,[],[],[],1,[...refs,{index:40,day:2,reading:'14:00 23:10 09:10 211'}]),'?');
+  const isolated=[{text:'211',confidence:92},{text:'211',confidence:91},{text:'211',confidence:96}];
+  assert.equal(recoverFixedTurnFromLocalEvidence([],[],[],isolated,1,refs),correct);
+  assert.equal(recoverFixedTurnFromLocalEvidence([],[],[],isolated.slice(0,2),1,refs),'?');
+  assert.equal(recoverFixedTurnFromLocalEvidence(local,[],[],[...isolated,{text:'212',confidence:95}],1,refs),'?');
+  const page={fullText:'HEADER\n27 | No Duty | ? | No Duty | No Duty | No Duty | No Duty | No Duty\n7100',
+    baseRosterRecovery:JSON.stringify({accepted:refs,unresolved:[{index:0,day:1,attempts:local,readings:[]}]})};
+  assert.match(recoverBaseRosterPages([page])[0].fullText,/13:59 23:10 09:11 211/);
+});

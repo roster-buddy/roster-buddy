@@ -762,6 +762,43 @@ export function recoverBaseRosterDayByTurn(attempts, readings, day, references) 
   return reading;
 }
 
+// Last-resort fixed-turn recovery. Do not treat an invented combination of
+// clock fragments from separate OCR passes as a real conflicting duty.
+// An actual complete, duration-consistent competing reading still blocks.
+export function recoverFixedTurnFromLocalEvidence(attempts, readings, raw, isolated, day, references) {
+  const votes = baseRosterFieldVotes(attempts, [...readings, ...raw], day === 0);
+  const turnVotes = new Map(votes[3]);
+  const isolatedVotes = new Map();
+  for (const item of isolated) {
+    const turn = item.text.trim();
+    if (!/^\d{3}$/.test(turn) || item.confidence < 80) continue;
+    isolatedVotes.set(turn,(isolatedVotes.get(turn)||0)+1);
+    turnVotes.set(turn,(turnVotes.get(turn)||0)+1);
+  }
+  const ranked = [...turnVotes].sort((a,b)=>b[1]-a[1]);
+  const [turn,count] = ranked[0] || [];
+  if (!/^\d{3}$/.test(turn || '') || count < 3 ||
+      count-(ranked[1]?.[1]||0)<2) return '?';
+  // Never use the roster to guess an unrecognised turn or to choose
+  // between multiple plausible isolated turn labels.
+  if (isolatedVotes.size>1 || (isolatedVotes.size===1 && !isolatedVotes.has(turn))) return '?';
+  const dayClass=d=>d===0?0:d===6?2:1;
+  const matching=references.filter(ref=>dayClass(ref.day)===dayClass(day) &&
+    ref.reading.split(' ').at(-1)===turn);
+  const distinct=new Set(matching.map(ref=>ref.reading));
+  if(distinct.size!==1 || new Set(matching.map(ref=>ref.index)).size<2) return '?';
+  const result=[...distinct][0];
+  if(exactBaseRosterReading(result,day===0)!==result) return '?';
+  // Require local clock evidence unless at least three high-confidence
+  // isolated digit readings independently support the turn.
+  const clocks=result.split(' ').slice(0,3).map(v=>v.replace(':',''));
+  if(!clocks.some((v,i)=>votes[i].has(v)) && (isolatedVotes.get(turn)||0)<3) return '?';
+  const exact=[...raw,...readings,...attempts.map(fields=>fields.join(' '))]
+    .map(v=>exactBaseRosterReading(v,day===0)).filter(Boolean);
+  if(exact.some(v=>v!==result)) return '?';
+  return result;
+}
+
 // Cross-check all original pages together, without retaining any roster
 // state between separate uploads. Only directly accepted cells are references.
 export function recoverBaseRosterPages(pages) {
@@ -773,7 +810,7 @@ export function recoverBaseRosterPages(pages) {
   return pages.map((page,p) => {
     if (!evidence[p]) return page;
     const table=page.fullText.split('\n');
-    for (const {index,day,attempts,readings,rawReadings = []} of evidence[p].unresolved) {
+    for (const {index,day,attempts,readings,rawReadings = [],isolatedTurns = []} of evidence[p].unresolved) {
       const rowIndex=1+index*2;
       const cells=table[rowIndex]?.split(' | ');
       if (cells?.length!==8) continue;
@@ -786,7 +823,10 @@ export function recoverBaseRosterPages(pages) {
       const turn=rawRecovered.split(' ').at(-1);
       const dayClass=d=>d===0?0:d===6?2:1;
       const rawConflict=rawRecovered!=='?' && /^\d{3}$/.test(turn) && references.some(ref=>dayClass(ref.day)===dayClass(day) && ref.reading.split(' ').at(-1)===turn && ref.reading!==rawRecovered);
-      const recovered = rawConflict ? '?' : rawRecovered!=='?' ? rawRecovered : recoverBaseRosterDayByTurn(attempts,readings,day,references);
+      let recovered = rawConflict ? '?' : rawRecovered!=='?' ? rawRecovered : recoverBaseRosterDayByTurn(attempts,readings,day,references);
+      if (recovered === '?' && !rawConflict) {
+        recovered = recoverFixedTurnFromLocalEvidence(attempts,readings,rawReadings,isolatedTurns,day,references);
+      }
       if (recovered !== '?') {
         cells[day+1]=recovered;
       } else {
@@ -1203,6 +1243,32 @@ async function readRawBaseRosterIdentity(raw,worker,check,grid,index,initial) {
  } finally {await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789:.;SPspNnOoDdUuTtYy'});}
 }
 
+async function readRawBaseRosterTurn(raw,worker,check,cell) {
+  const reads=[];
+  try {
+    for (const [offset,threshold,stretch,psm] of [
+      [0,0,1,'7'],[-2,135,1.2,'8'],[1,150,1.1,'7'],
+      [-1,120,1.3,'13'],[0,160,1,'7'],
+    ]) {
+      check();
+      // Restrict to the actual Duty field, never the neighbouring day.
+      const crop=baseRosterRawThresholdCrop(raw,cell.fields[3]+offset,
+        cell.top+1,cell.fields[4]-1,cell.bottom-1,5,threshold,stretch);
+      if(!crop)continue;
+      try {
+        const ctx=crop.getContext('2d'),raster=ctx.getImageData(0,0,crop.width,crop.height);
+        suppressBaseRosterVerticalRules(raster.data,crop.width,crop.height);
+        ctx.putImageData(raster,0,0);
+        await worker.setParameters({tessedit_pageseg_mode:psm,tessedit_char_whitelist:'0123456789'});
+        const {data}=await worker.recognize(crop,{}, {text:true});
+        check();
+        reads.push({text:data.text.trim(),confidence:data.confidence});
+      }finally{crop.width=1;crop.height=1;}
+    }
+    return reads;
+  }finally{await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789:.;SPspNnOoDdUuTtYy'});}
+}
+
 async function readRawBaseRosterDay(raw,worker,check,cell) {
  const reads=[];
  try {
@@ -1336,7 +1402,13 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   if(raw) {
     try {
       // Read original pixels without the page-level shadow flattening.
-      for(const item of unresolved) item.rawReadings=await readRawBaseRosterDay(raw,worker,check,grid.rows[item.index][item.day]);
+      for(const item of unresolved) {
+        const cell=grid.rows[item.index][item.day];
+        item.rawReadings=await readRawBaseRosterDay(raw,worker,check,cell);
+        if(resolveRawBaseRosterDay(item.rawReadings,item.day)==='?') {
+          item.isolatedTurns=await readRawBaseRosterTurn(raw,worker,check,cell);
+        }
+      }
       for(let index=0;index<grid.rows.length;index++) {
         table[2+index*2]=await readRawBaseRosterIdentity(raw,worker,check,grid,index,originalIdentities[index]);
       }
