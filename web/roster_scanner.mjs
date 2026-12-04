@@ -643,6 +643,11 @@ export function readBaseRosterDay(attempts, combined, {blank = false, sunday = f
     .some(value => noDuty.test(letters(value)) && value.replace(/[^0-9]/g, '').length < 3);
   if (rest) return 'No Duty';
 
+  const counts = baseRosterFieldVotes(attempts, combined, sunday);
+  return chooseBaseRosterDay(counts);
+}
+
+function baseRosterFieldVotes(attempts, combined, sunday) {
   const counts = Array.from({length: 4}, () => new Map());
   const add = (index, value) => counts[index].set(value, (counts[index].get(value) || 0) + 1);
   function addFields(fields) {
@@ -660,6 +665,10 @@ export function readBaseRosterDay(attempts, combined, {blank = false, sunday = f
     if (compact) addFields(compact.slice(1));
   }
 
+  return counts;
+}
+
+function chooseBaseRosterDay(counts) {
   const choices = [];
   for (const [on, onCount] of counts[0]) {
     for (const [off, offCount] of counts[1]) {
@@ -679,6 +688,40 @@ export function readBaseRosterDay(attempts, combined, {blank = false, sunday = f
       (turns[0][0] !== 'Sp' && turns[0][1] < 2)) return '?';
   return [...choices[0].clocks.map(clock => clock.slice(0, 2) + ':' + clock.slice(2)),
     turns[0][0]].join(' ');
+}
+
+// Corroborate a difficult numbered duty from independently accepted cells
+// on the same page and in the same day class. Repeated duties are not a
+// substitute for reading the uncertain cell: all three clock values must
+// be observed locally, as must the exact turn number. Never guess a spare,
+// a rest day, or a missing turn from similar shift times.
+export function corroborateBaseRosterDay(attempts, readings, day, references) {
+  const votes = baseRosterFieldVotes(attempts, readings, day === 0);
+  const dayClass = d => d === 0 ? 0 : d === 6 ? 2 : 1;
+  const matches = new Map();
+  for (const ref of references) {
+    if (dayClass(ref.day) !== dayClass(day)) continue;
+    if (!/^\d{2}:\d{2} \d{2}:\d{2} \d{2}:\d{2} \d{3}$/.test(ref.reading)) continue;
+    if (!matches.has(ref.reading)) matches.set(ref.reading, new Set());
+    matches.get(ref.reading).add(ref.index);
+  }
+  const viable = [];
+  for (const [on] of votes[0]) for (const [off] of votes[1]) for (const [duration] of votes[2]) {
+    const minutes = clockMinutes(duration);
+    if (minutes <= 0 || minutes > 720 ||
+        (clockMinutes(off)-clockMinutes(on)+1440)%1440 !== minutes) continue;
+    for (const [turn] of votes[3]) {
+      const reading = [on,off,duration].map(c=>c.slice(0,2)+':'+c.slice(2)).concat(turn).join(' ');
+      viable.push(reading);
+    }
+  }
+  // Do not use a reference to choose between competing locally valid
+  // combinations, even if the other combination is not in the roster.
+  if (viable.length !== 1) return '?';
+  const reading = viable[0];
+  const turn = reading.split(' ').at(-1);
+  if (!/^\d{3}$/.test(turn) || (matches.get(reading)?.size ?? 0) < 2) return '?';
+  return reading;
 }
 
 // Use independent page OCR and the cropped readings together. Count distinct
@@ -1036,6 +1079,7 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   }
   if (first === null) return null;
   const table = ['WEEK | SUNDAY | MONDAY | TUESDAY | WEDNESDAY | THURSDAY | FRIDAY | SATURDAY'];
+  const accepted = [], unresolved = [];
   await worker.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789:.;SPspNnOoDdUuTtYy'});
   try {
     for (const [index, row] of fields.entries()) {
@@ -1071,6 +1115,8 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
             reading = readBaseRosterDay(attempts, readings, options);
           }
         }
+        if (reading === '?') unresolved.push({index, day, attempts, readings});
+        else accepted.push({index, day, reading});
         cells.push(reading);
       }
       table.push([first + index, ...cells].join(' | '));
@@ -1078,6 +1124,14 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
     }
   } finally {
     await worker.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});
+  }
+  for (const {index, day, attempts, readings} of unresolved) {
+    const recovered = corroborateBaseRosterDay(attempts, readings, day, accepted);
+    if (recovered === '?') continue;
+    const rowIndex = 1 + index*2;
+    const cells = table[rowIndex].split(' | ');
+    cells[day+1] = recovered;
+    table[rowIndex] = cells.join(' | ');
   }
   return {fullText: table.join('\n'), lines: [], confidence: fullPage.confidence};
 }

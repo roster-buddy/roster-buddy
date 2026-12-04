@@ -271,3 +271,20 @@ test('unreadable identities require repeated isolated evidence; conflicts remain
   assert.equal(resolveBaseRosterIdentity(['',''], ['7102']), '?');
   assert.equal(resolveBaseRosterIdentity(['7102','7102']), '7102');
 });
+
+
+test('repeated numbered duties corroborate only a uniquely observed local shift', async () => {
+  const {corroborateBaseRosterDay,readBaseRosterDay} = await import('../web/roster_scanner.mjs');
+  const shift = '13:37 23:11 09:34 210';
+  const refs = [{index:0,day:1,reading:shift},{index:3,day:4,reading:shift}];
+  const local = [['13:37','23:11','09:34','210']];
+  assert.equal(readBaseRosterDay(local, ''), '?');
+  assert.equal(corroborateBaseRosterDay(local, [], 2, refs),shift);
+  assert.equal(corroborateBaseRosterDay(local, [], 6, refs),'?');
+  assert.equal(corroborateBaseRosterDay(local, [], 2, refs.slice(0,1)),'?');
+  assert.equal(corroborateBaseRosterDay([['13:37','23:11','09:34','']], [], 2, refs),'?');
+  assert.equal(corroborateBaseRosterDay([['13:37','23:11','','210']], [], 2, refs),'?');
+  assert.equal(corroborateBaseRosterDay(local, ['13:3723:1109:34211'], 2, refs),'?');
+  assert.equal(corroborateBaseRosterDay(local, ['14:3723:1108:34210'], 2, refs),'?');
+  assert.equal(corroborateBaseRosterDay(local, [], 2, [{...refs[0]}, {...refs[0],day:2}]),'?');
+});
