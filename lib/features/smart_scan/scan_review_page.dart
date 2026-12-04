@@ -317,6 +317,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                 fileName: widget.upload.fileName,
                 initial: _activation,
                 publicationOnly: true,
+                confirmLabel: 'Continue to scan review',
               ),
         ),
       );
@@ -529,11 +530,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
           ),
         if (_type == DocumentType.baseRoster && _activation != null)
           ListTile(
-            title: Text('Starting week ${_activation!.startWeekNumber}'),
-            subtitle: _activation!.hasMutualSwap
-                ? Text('Swap week ${_activation!.swapPartnerWeekNumber} · '
-                    '${_activation!.startingLine == BaseRosterStartingLine.partner ? 'Partner starts' : 'You start'}')
-                : null,
+            title: Text('Official roster start: ${displayDate(_activation!.commencementDate)}'),
+            subtitle: const Text('Choose your personal starting line after successful publication.'),
             trailing: const Icon(Icons.edit_outlined),
             onTap: () => _prepare(editActivation: true),
           ),
@@ -799,7 +797,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                                   baseRosterPages: _baseRosterPages,
                                 ),
                               ),
-                        child: const Text('Import records'),
+                        child: Text(_type == DocumentType.baseRoster ? 'Publish Base Roster' : 'Import records'),
                       ),
                     ),
                   ],

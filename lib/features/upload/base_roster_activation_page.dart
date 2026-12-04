@@ -249,7 +249,7 @@ class _BaseRosterActivationPageState extends State<BaseRosterActivationPage> {
         elevation: 0,
         title: Text(
           widget.publicationOnly
-              ? 'Publish Base Roster'
+              ? 'Depot Base Roster start date'
               : widget.personalSetup
                   ? 'Set up your Base Roster'
                   : 'Activate Base Roster',
@@ -334,7 +334,7 @@ class _BaseRosterActivationPageState extends State<BaseRosterActivationPage> {
                   const SizedBox(height: 6),
                   Text(
                     widget.publicationOnly
-                        ? 'Publish the Sunday this depot roster officially starts. Each driver will then be notified to choose their own starting Sunday and numbered line.'
+                        ? 'Choose the official commencement Sunday. The roster will only be published after the scan passes validation. Each driver, including the uploader, then chooses their personal starting line.'
                         : widget.personalSetup
                         ? 'Choose the Sunday you start on this roster, then select the numbered line you will work that week.'
                         : 'Choose the first Sunday and the week numbers printed in the first column.',

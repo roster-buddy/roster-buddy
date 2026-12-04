@@ -112,7 +112,7 @@ void main() {
     await tester.pumpAndSettle();
     await chooseType(tester, 'Base Roster');
     expect(
-      find.widgetWithText(FilledButton, 'Publish Base Roster'),
+      find.widgetWithText(FilledButton, 'Continue to scan review'),
       findsOneWidget,
     );
     expect(find.text('Select commencement Sunday'), findsOneWidget);
