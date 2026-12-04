@@ -1,5 +1,6 @@
 import '../../core/services/printed_roster_identity.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/formatters/roster_date_format.dart';
 import '../../core/models/document_type.dart';
@@ -332,13 +333,32 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       if (_type == DocumentType.baseRoster &&
           !_baseRosterOrientationChecked &&
           widget.readDocument == null &&
-          widget.upload.photoPages.isEmpty &&
-          widget.upload.fileName.toLowerCase().endsWith('.pdf')) {
-        _pages = await SmartScanEngine.recogniseBaseRosterPdf(
-          bytes: widget.upload.bytes,
-          fileName: widget.upload.fileName,
-          onProgress: _report,
-        );
+          (kIsWeb || widget.upload.fileName.toLowerCase().endsWith('.pdf'))) {
+        if (kIsWeb && (widget.upload.photoPages.isNotEmpty ||
+            !widget.upload.fileName.toLowerCase().endsWith('.pdf'))) {
+          final photos = widget.upload.photoPages.isEmpty
+              ? [widget.upload] : widget.upload.photoPages;
+          final scanned = <SmartScanResult>[];
+          for (var index = 0; index < photos.length; index++) {
+            final photo = photos[index];
+            scanned.add(await SmartScanEngine.recogniseBaseRosterImage(
+              bytes: photo.bytes,
+              fileName: photo.fileName,
+              onProgress: (message, fraction) => _report(
+                'Page ${index + 1} of ${photos.length} · $message',
+                fraction == null ? null : (index + fraction) / photos.length,
+              ),
+            ));
+            if (!mounted) return;
+          }
+          _pages = scanned;
+        } else {
+          _pages = await SmartScanEngine.recogniseBaseRosterPdf(
+            bytes: widget.upload.bytes,
+            fileName: widget.upload.fileName,
+            onProgress: _report,
+          );
+        }
         _baseRosterOrientationChecked = true;
       }
       final result = widget.parseDocument != null

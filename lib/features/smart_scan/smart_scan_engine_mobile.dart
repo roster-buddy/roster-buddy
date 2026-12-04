@@ -33,6 +33,7 @@ class SmartScanEngine {
     required String fileName,
     void Function(String, double?)? onProgress,
     bool detailedDailyReport = false,
+    bool baseRoster = false,
   }) async {
     _ensureSupported();
 

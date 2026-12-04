@@ -1006,6 +1006,39 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
     check();
     if (!isPdf) {
       const image = await imageCanvas(bytes, name);
+      if (retryUpsideDown) {
+        try {
+          // Photographed paper is often grey rather than white. Normalise
+          // local lighting before the grid's dark-rule projection and OCR.
+          const context = image.getContext('2d');
+          const raster = context.getImageData(0, 0, image.width, image.height);
+          flattenShadows(raster);
+          context.putImageData(raster, 0, 0);
+          const {data} = await worker.recognize(image, {}, {text: true, blocks: true});
+          check();
+          const upright = normaliseRecognition(data);
+          const rotated = document.createElement('canvas');
+          rotated.width = image.width;
+          rotated.height = image.height;
+          const ctx = rotated.getContext('2d');
+          ctx.translate(rotated.width, rotated.height);
+          ctx.rotate(Math.PI);
+          ctx.drawImage(image, 0, 0);
+          try {
+            const {data: oppositeData} = await worker.recognize(rotated, {}, {text: true, blocks: true});
+            check();
+            const opposite = normaliseRecognition(oppositeData);
+            const flipped = baseRosterOrientationScore(opposite) > baseRosterOrientationScore(upright);
+            const selected = flipped ? opposite : upright;
+            const source = flipped ? rotated : image;
+            const grid = await recogniseBaseRosterGrid(source, worker, check, selected);
+            const result = grid ?? repairBaseRosterLineNumbers(await recogniseBaseRosterBands(
+              source, worker, check, session, selected));
+            if (!result.fullText.trim()) throw new Error('No readable Base Roster text was found.');
+            return [result];
+          } finally { rotated.width = 1; rotated.height = 1; }
+        } finally { image.width = 1; image.height = 1; }
+      }
       if (image.rosterPrepared && !detailedDailyReport) {
         await worker.setParameters({tessedit_pageseg_mode: '6'});
         return [await recognise(image, 1, 1)];

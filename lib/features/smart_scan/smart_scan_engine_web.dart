@@ -34,8 +34,10 @@ class SmartScanEngine {
     required String fileName,
     void Function(String, double?)? onProgress,
     bool detailedDailyReport = false,
+    bool baseRoster = false,
   }) async => (await _recognise(
-    bytes, fileName, false, onProgress, detailedDailyReport: detailedDailyReport,
+    bytes, fileName, false, onProgress, retryUpsideDown: baseRoster,
+    detailedDailyReport: detailedDailyReport,
   )).single;
 
   static Future<List<SmartScanResult>> recognisePdf({

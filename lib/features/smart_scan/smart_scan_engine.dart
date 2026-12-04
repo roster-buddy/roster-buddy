@@ -127,6 +127,24 @@ class SmartScanEngine {
     }
   }
 
+  /// Read original photos with the dedicated Base Roster grid reader.
+  static Future<SmartScanResult> recogniseBaseRosterImage({
+    required Uint8List bytes,
+    required String fileName,
+    void Function(String, double?)? onProgress,
+  }) async {
+    try {
+      return await local.SmartScanEngine.recogniseImage(
+        bytes: bytes,
+        fileName: fileName,
+        onProgress: onProgress,
+        baseRoster: true,
+      );
+    } on local.SmartScanException catch (error) {
+      throw SmartScanException(error.message);
+    }
+  }
+
   /// Re-reads a Base Roster locally in both page orientations.
   ///
   /// Office copiers commonly save otherwise clear roster sheets upside down.
