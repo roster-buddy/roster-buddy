@@ -244,3 +244,19 @@ test('unresolved base roster cells can use independent full-page reading and OCR
   assert.equal(readBaseRosterDay([['13:37','23:11','09:34','210']], ['13:3723:1109:34211']), '?');
   assert.equal(readBaseRosterDay([['13:37','23:11','09:35','210']], ['13:3723:1109:35210']), '?');
 });
+
+
+test('isolated base roster retries suppress thin grid rules but preserve short digit strokes', async () => {
+  const {suppressBaseRosterVerticalRules} = await import('../web/roster_scanner.mjs');
+  const width=100,height=100,pad=20;
+  const data=new Uint8ClampedArray(width*height*4).fill(255);
+  const ink=(x,y)=>{const i=(y*width+x)*4;data[i]=data[i+1]=data[i+2]=0;};
+  for(let y=20;y<80;y++){ink(30,y);ink(31,y);}
+  for(let y=33;y<65;y++)ink(50,y);
+  for(let x=49;x<57;x++)ink(x,45);
+  suppressBaseRosterVerticalRules(data,width,height,pad);
+  assert.equal(data[(40*width+30)*4],255);
+  assert.equal(data[(40*width+31)*4],255);
+  assert.equal(data[(40*width+50)*4],0);
+  assert.equal(data[(45*width+56)*4],0);
+});

@@ -139,7 +139,7 @@ Future<void> validateBaseRosterPhotos() async {
       if (byDate.length != 378) throw StateError('Duplicate calendar dates');
       for (var week = 0; week < 54; week++) {
         final usePartner = partner != null && (week.isEven == partnerFirst);
-        final line = ((usePartner ? (partner ?? own) : own) - 1 + week) % 54;
+        final line = ((usePartner ? partner : own) - 1 + week) % 54;
         final cells = expected[line]['cells'] as List;
         for (var day = 0; day < 7; day++) {
           final date = start.add(Duration(days: week * 7 + day));

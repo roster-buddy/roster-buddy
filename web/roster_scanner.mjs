@@ -861,14 +861,46 @@ export function baseRosterPositionedCellReading(lines, cell) {
   return candidates.map(line => line.text.trim()).join(' ');
 }
 
+// Remove thin vertical printed rules from a magnified crop. A rule is
+// continuous through almost the whole duty row; digits are not. Retain
+// all original readings as independent evidence, and never fill in digits.
+export function suppressBaseRosterVerticalRules(data, width, height, pad = 20) {
+  const top = pad + 2, bottom = height - pad - 2;
+  if (bottom - top < 12) return;
+  const candidates = [];
+  for (let x = pad; x < width - pad; x++) {
+    let dark = 0;
+    for (let y = top; y < bottom; y++) {
+      if (data[(y * width + x) * 4] < 155) dark++;
+    }
+    if (dark >= (bottom - top) * .91) candidates.push(x);
+  }
+  const groups = [];
+  for (const x of candidates) {
+    if (!groups.length || x > groups.at(-1).at(-1) + 1) groups.push([]);
+    groups.at(-1).push(x);
+  }
+  for (const group of groups) {
+    // Avoid removing broad dark text or shadows.
+    if (group.length > Math.max(3, Math.round((bottom - top) * .13))) continue;
+    for (const x of group) {
+      for (let y = pad; y < height - pad; y++) {
+        const i = (y * width + x) * 4;
+        data[i] = data[i+1] = data[i+2] = 255;
+      }
+    }
+  }
+}
+
 // Only unresolved cells need this final pass. The original small crops can
 // clip the first or final digit when a camera has introduced slight skew.
 async function rereadBaseRosterCell(canvas, worker, check, cell) {
   const readings = [];
   const crop = document.createElement('canvas');
   try {
-    for (const [psm, scale, inset, contrast] of [
+    for (const [psm, scale, inset, contrast, removeRules] of [
       ['7', 4, 1, 0], ['7', 5, 0, 26], ['13', 4, 2, 0], ['6', 4, 1, 20],
+      ['7', 5, 1, 0, true], ['13', 5, 1, 22, true],
     ]) {
       check();
       const left = Math.max(0, cell.x + inset);
@@ -882,9 +914,10 @@ async function rereadBaseRosterCell(canvas, worker, check, cell) {
       ctx.fillStyle = 'white';
       ctx.fillRect(0, 0, crop.width, crop.height);
       ctx.drawImage(canvas, left, top, width, height, 20, 20, width * scale, height * scale);
-      if (contrast) {
+      if (contrast || removeRules) {
         const raster = ctx.getImageData(0, 0, crop.width, crop.height);
-        flattenShadows(raster, contrast);
+        if (contrast) flattenShadows(raster, contrast);
+        if (removeRules) suppressBaseRosterVerticalRules(raster.data, crop.width, crop.height);
         ctx.putImageData(raster, 0, 0);
       }
       await worker.setParameters({tessedit_pageseg_mode: psm,
