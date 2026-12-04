@@ -966,6 +966,64 @@ async function readBaseRosterPdfCell(page, viewport, cell, worker, check) {
   }
 }
 
+// The printed identity sits below the roster line number. Read it alone
+// when the two grid OCR passes do not agree or have lost digits.
+export function resolveBaseRosterIdentity(initial, retries = []) {
+  const clean = values => values.map(value => value.trim()).filter(value => /^\d{4}$/.test(value));
+  const first = clean(initial);
+  const distinct = new Set(first);
+  if (distinct.size === 1) return first[0];
+  const counts = new Map();
+  for (const value of clean(retries)) counts.set(value, (counts.get(value) || 0) + 1);
+  const ranked = [...counts].sort((a,b) => b[1]-a[1]);
+  if (!ranked.length || ranked[0][1] < 2 || ranked[0][1] === ranked[1]?.[1]) return '?';
+  // If the original readings disagree, require three independent retry
+  // readings and a lead of two. Do not infer identities from nearby rows.
+  if (distinct.size > 1 && (ranked[0][1] < 3 || ranked[0][1] - (ranked[1]?.[1] || 0) < 2)) return '?';
+  return ranked[0][0];
+}
+
+async function retryBaseRosterIdentity(canvas, worker, check, grid, index) {
+  const cell = grid.rows[index][0];
+  const next = grid.rows[index+1]?.[0]?.top ?? Math.min(canvas.height, cell.top + grid.pitch);
+  const left = Math.max(0, Math.round(cell.x - grid.dayWidth * .64));
+  const right = Math.min(canvas.width, Math.round(cell.x - grid.dayWidth * .012));
+  const crop = document.createElement('canvas');
+  const readings = [];
+  try {
+    for (const [psm, scale, inset, threshold] of [
+      ['7',3,1,0], ['13',4,2,0], ['8',4,1,22], ['7',5,3,30],
+      ['6',3,1,16],
+    ]) {
+      check();
+      const top = Math.max(0, Math.round(cell.bottom + inset));
+      const bottom = Math.min(canvas.height, Math.round(next - inset));
+      const width = right-left, height = bottom-top;
+      if (width <= 0 || height <= 0) continue;
+      crop.width = width*scale+40;
+      crop.height = height*scale+40;
+      const ctx = crop.getContext('2d');
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0,0,crop.width,crop.height);
+      ctx.drawImage(canvas,left,top,width,height,20,20,width*scale,height*scale);
+      if (threshold) {
+        const raster = ctx.getImageData(0,0,crop.width,crop.height);
+        flattenShadows(raster,threshold);
+        ctx.putImageData(raster,0,0);
+      }
+      await worker.setParameters({tessedit_pageseg_mode:psm,tessedit_char_whitelist:'0123456789'});
+      const {data} = await worker.recognize(crop,{}, {text:true});
+      check();
+      readings.push(data.text.trim());
+    }
+    return readings;
+  } finally {
+    crop.width=1; crop.height=1;
+    await worker.setParameters({tessedit_pageseg_mode:'7',
+      tessedit_char_whitelist:'0123456789:.;SPspNnOoDdUuTtYy'});
+  }
+}
+
 export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, retrySource, photo = false) {
   const grid = baseRosterGrid(canvas, fullPage.lines, photo);
   if (!grid) return null;
@@ -982,8 +1040,12 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
   try {
     for (const [index, row] of fields.entries()) {
       const alternate = compact[index];
-      const identities = new Set([row[1], alternate[1]].map(value => value.trim())
-        .filter(value => /^\d{4}$/.test(value)));
+      const identities = [row[1], alternate[1]];
+      let identity = resolveBaseRosterIdentity(identities);
+      if (identity === '?') {
+        const retries = await retryBaseRosterIdentity(canvas, worker, check, grid, index);
+        identity = resolveBaseRosterIdentity(identities, retries);
+      }
       const cells = [];
       for (const [day, cell] of grid.rows[index].entries()) {
         const attempts = [row.slice(2 + day * 4, 6 + day * 4)];
@@ -1012,7 +1074,7 @@ export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, r
         cells.push(reading);
       }
       table.push([first + index, ...cells].join(' | '));
-      table.push(identities.size === 1 ? [...identities][0] : '?');
+      table.push(identity);
     }
   } finally {
     await worker.setParameters({tessedit_pageseg_mode: '3', tessedit_char_whitelist: ''});

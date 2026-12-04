@@ -260,3 +260,14 @@ test('isolated base roster retries suppress thin grid rules but preserve short d
   assert.equal(data[(40*width+50)*4],0);
   assert.equal(data[(45*width+56)*4],0);
 });
+
+
+test('unreadable identities require repeated isolated evidence; conflicts remain flagged', async () => {
+  const {resolveBaseRosterIdentity} = await import('../web/roster_scanner.mjs');
+  assert.equal(resolveBaseRosterIdentity(['','71'], ['7102','7102','']), '7102');
+  assert.equal(resolveBaseRosterIdentity(['?',''], ['7139','7138']), '?');
+  assert.equal(resolveBaseRosterIdentity(['7102','7103'], ['7102','7102']), '?');
+  assert.equal(resolveBaseRosterIdentity(['7102','7103'], ['7102','7102','7102','7103']), '7102');
+  assert.equal(resolveBaseRosterIdentity(['',''], ['7102']), '?');
+  assert.equal(resolveBaseRosterIdentity(['7102','7102']), '7102');
+});
