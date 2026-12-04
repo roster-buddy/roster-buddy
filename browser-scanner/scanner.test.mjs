@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {baseRosterOrientationScore, canvasSize, countPayrollRosterRows, countStructuredRosterRows,
-  documentVerticalBounds, needsDetailedRosterPass,
+  documentVerticalBounds, needsDetailedRosterPass, findBaseRosterPhotoGrid,
   normaliseRecognition, repairBaseRosterLineNumbers} from '../web/roster_scanner.mjs';
 
 test('Base Roster orientation favours weekday columns over upside-down noise', () => {
@@ -171,5 +171,37 @@ test('accepts distinct Base Roster turns with the same hours', async () => {
       readBaseRosterDay([['07:00', '15:45', '08:45', turn]], '070015450845' + turn),
       '07:00 15:45 08:45 ' + turn,
     );
+  }
+});
+
+
+test('photo grid recognises a two-page format without OCR weekday headings', () => {
+  for (const count of [34, 20]) {
+    const width = 1000, dayWidth = 130, pitch = 39, start = 60, left = 48;
+    const height = start + count * pitch + 30;
+    const data = new Uint8ClampedArray(width * height * 4).fill(255);
+    function ink(x, y) {
+      const i = (y * width + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 70;
+    }
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        data[i] = data[i + 1] = data[i + 2] = 170 + Math.round(45 * x / width);
+      }
+    }
+    for (let i = 0; i <= 7; i++) {
+      for (let y = 10; y <= start + count * pitch; y++) ink(left + i * dayWidth, y);
+    }
+    for (let row = 0; row <= count; row++) {
+      for (const y of [start + row * pitch, start + row * pitch + 17]) {
+        if (row === count && y !== start + row * pitch) continue;
+        for (let x = left; x <= left + 7 * dayWidth; x++) ink(x, y);
+      }
+    }
+    const grid = findBaseRosterPhotoGrid(data, width, height);
+    assert.equal(grid?.rows.length, count);
+    assert.equal(grid.rows[0][3].top, start);
+    assert.equal(grid.rows.at(-1)[3].bottom, start + (count - 1) * pitch + 17);
   }
 });

@@ -330,7 +330,99 @@ export function repairBaseRosterLineNumbers(result) {
   return {...plainResult, lines: [...original, ...repaired]};
 }
 
-function baseRosterGrid(canvas, lines) {
+// Find the actual printed rules, independently of the OCR word boxes.
+// Photos may have uneven lighting and merged weekday labels. Local contrast
+// measures rules against their nearby paper, not an absolute grey threshold.
+export function findBaseRosterPhotoGrid(data, width, height) {
+  const delta = Math.max(2, Math.round(width * .002));
+  const gray = (x, y) => data[(y * width + x) * 4];
+  const vertical = new Float32Array(width);
+  const y0 = Math.max(delta, Math.floor(height * .08));
+  const y1 = Math.min(height - delta, Math.floor(height * .94));
+  for (let x = delta; x < width - delta; x++) {
+    let sum = 0;
+    for (let y = y0; y < y1; y++) {
+      sum += Math.max(0, (gray(x - delta, y) + gray(x + delta, y)) / 2 - gray(x, y));
+    }
+    vertical[x] = sum / Math.max(1, y1 - y0);
+  }
+  const peaks = [];
+  const remaining = vertical.slice();
+  for (let i = 0; i < 80; i++) {
+    let x = 0;
+    for (let j = 1; j < width; j++) if (remaining[j] > remaining[x]) x = j;
+    if (!remaining[x]) break;
+    peaks.push(x);
+    remaining.fill(0, Math.max(0, x - delta - 1), Math.min(width, x + delta + 2));
+  }
+  const peak = (projection, estimate, radius) => {
+    const center = Math.round(estimate);
+    let at = center, score = 0;
+    for (let i = Math.max(0, center - radius); i <= Math.min(projection.length - 1, center + radius); i++) {
+      if (projection[i] > score) { at = i; score = projection[i]; }
+    }
+    return {at, score};
+  };
+  let best;
+  for (const x of peaks) {
+    if (x <= width * .025 || x >= width * .18) continue;
+    for (const right of peaks) {
+      const dayWidth = (right - x) / 7;
+      if (dayWidth < width * .10 || dayWidth > width * .145) continue;
+      const values = Array.from({length: 8}, (_, i) =>
+        peak(vertical, x + i * dayWidth, Math.floor(dayWidth * .035)).score);
+      if (values.filter(v => v >= 8).length < 7) continue;
+      const score = values.reduce((a, b) => a + b, 0) - Math.max(...values) * .5;
+      if (!best || score > best.score) best = {left: x, dayWidth, score};
+    }
+  }
+  if (!best) return null;
+  const {left, dayWidth} = best;
+  const days = Array.from({length: 7}, (_, day) => {
+    const x = Math.round(left + day * dayWidth);
+    const right = Math.min(width, Math.round(left + (day + 1) * dayWidth));
+    const lo = Math.round(x + dayWidth * .05);
+    const hi = Math.round(right - dayWidth * .05);
+    const projection = new Float32Array(height);
+    for (let y = delta; y < height - delta; y++) {
+      let sum = 0;
+      for (let i = lo; i < hi; i++) {
+        sum += Math.max(0, (gray(i, y - delta) + gray(i, y + delta)) / 2 - gray(i, y));
+      }
+      projection[y] = sum / Math.max(1, hi - lo);
+    }
+    return {x, right, projection};
+  });
+  const mid = days[3].projection;
+  const radius = Math.max(2, Math.round(dayWidth * .022));
+  let fit;
+  for (let start = Math.round(dayWidth * .27); start < dayWidth * .67; start++) {
+    for (let pitch = dayWidth * .28; pitch < dayWidth * .32; pitch += .25) {
+      let score = 0;
+      for (let row = 0; row < 8; row++) {
+        score += peak(mid, start + row * pitch, radius).score;
+        score += peak(mid, start + (row + .43) * pitch, radius).score;
+      }
+      if (!fit || score > fit.score) fit = {start, pitch, score};
+    }
+  }
+  if (!fit || fit.score < 16 * 15) return null;
+  const rows = [];
+  for (let row = 0; row < 54; row++) {
+    const estimate = row === 0 ? fit.start : rows.at(-1)[3].top + fit.pitch;
+    const cells = days.map(({x, right, projection}) => {
+      const top = peak(projection, estimate, radius * 2);
+      const bottom = peak(projection, top.at + fit.pitch * .43, radius);
+      return {x, right, top: top.at, bottom: bottom.at, score: Math.min(top.score, bottom.score)};
+    });
+    if (cells.filter(c => c.score > 15).length < 4) break;
+    rows.push(cells);
+  }
+  if (rows.length < 8) return null;
+  return {rows, dayWidth, pitch: fit.pitch};
+}
+
+function baseRosterGrid(canvas, lines, photo = false) {
   const headings = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
   const anchors = headings.map((day, index) => {
     const line = lines.find(({text}) => {
@@ -339,6 +431,11 @@ function baseRosterGrid(canvas, lines) {
     });
     return line && {index, x: line.left, y: (line.top + line.bottom) / 2};
   }).filter(Boolean);
+  if (photo) {
+    const {data} = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const grid = findBaseRosterPhotoGrid(data, canvas.width, canvas.height);
+    if (grid) return refineBaseRosterFields(canvas, data, grid);
+  }
   if (anchors.length < 5) return null;
   const first = anchors[0];
   const last = anchors.at(-1);
@@ -404,7 +501,10 @@ function baseRosterGrid(canvas, lines) {
     rows.push(cells);
   }
   if (rows.length < 8) return null;
-  const pitch = dayWidth * .30;
+  return refineBaseRosterFields(canvas, data, {rows, dayWidth, pitch: dayWidth * .30});
+}
+
+function refineBaseRosterFields(canvas, data, {rows, dayWidth, pitch}) {
   const gray = (x, y) => data[(y * canvas.width + x) * 4];
   rows.forEach((cells, row) => {
     cells.forEach((cell, day) => {
@@ -704,8 +804,8 @@ async function readBaseRosterPdfCell(page, viewport, cell, worker, check) {
   }
 }
 
-export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, retrySource) {
-  const grid = baseRosterGrid(canvas, fullPage.lines);
+export async function recogniseBaseRosterGrid(canvas, worker, check, fullPage, retrySource, photo = false) {
+  const grid = baseRosterGrid(canvas, fullPage.lines, photo);
   if (!grid) return null;
   const fields = await readBaseRosterGrid(canvas, worker, check, grid, true);
   const compact = await readBaseRosterGrid(canvas, worker, check, grid, false);
@@ -1031,7 +1131,7 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
             const flipped = baseRosterOrientationScore(opposite) > baseRosterOrientationScore(upright);
             const selected = flipped ? opposite : upright;
             const source = flipped ? rotated : image;
-            const grid = await recogniseBaseRosterGrid(source, worker, check, selected);
+            const grid = await recogniseBaseRosterGrid(source, worker, check, selected, undefined, true);
             const result = grid ?? repairBaseRosterLineNumbers(await recogniseBaseRosterBands(
               source, worker, check, session, selected));
             if (!result.fullText.trim()) throw new Error('No readable Base Roster text was found.');
