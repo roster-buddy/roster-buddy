@@ -5,6 +5,20 @@ import '../../../lib/core/models/duty_type.dart';
 import '../../../lib/core/models/roster_source.dart';
 
 void main() {
+  test('all six route refresh turns keep their printed codes but display RR', () {
+    for (final code in ['221', '222', '223', '224', '225', '226', 'RR']) {
+      final duty = Duty(date: DateTime(2027, 1, 1), source: RosterSource.baseRoster,
+        dutyType: DutyType.working, turnNumber: code);
+      expect(duty.isRouteRefresh, isTrue);
+      expect(duty.displayTurnNumber, 'RR');
+      expect(duty.displayTurnLabel, 'RR');
+      expect(duty.turnNumber, code);
+      expect(DutySpecialism.routeRefresh.matchesSheet(null, code, 'working'), isTrue);
+    }
+    expect(DutySpecialism.routeRefresh.matchesSheet(null, '220', 'working'), isFalse);
+    expect(DutySpecialism.routeRefresh.matchesSheet(null, '227', 'working'), isFalse);
+  });
+
   test('manual route refresh and traction training round-trip as working duties', () {
     for (final option in DutySpecialism.values) {
       final duty = Duty(

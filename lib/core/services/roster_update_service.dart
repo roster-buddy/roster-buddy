@@ -17,6 +17,18 @@ class RosterUpdateNotice {
   final String kind;
   String get viewKey => '${documentId ?? ''}|$date|$source|${receivedAt.toUtc().toIso8601String()}';
   bool get needsRescheduling => kind == 'training_leave_conflict';
+  bool get requiresManagerApproval => needsRescheduling &&
+      DutySpecialism.routeRefresh.matchesSheet(amendmentCode, turn, dutyType);
+
+  // A leave-coded daily sheet can confirm leave without arranging a new
+  // date for the route refresh due on the base roster.
+  static Duty? dutyForLeaveConflict(Duty? base, Duty? allocated) {
+    if (allocated == null) return base;
+    if (allocated.dutyType == DutyType.annualLeave && base?.isRouteRefresh == true) {
+      return base;
+    }
+    return allocated;
+  }
   String get title => needsRescheduling
       ? 'Reschedule $sheetDutyLabel on ${date.split('-').reversed.join('/')}'
       : RosterNotificationText.title(date, amendmentCode, dutyType, needsInvestigation ? 'leave_conflict' : kind);
@@ -102,9 +114,9 @@ class RosterUpdateService {
         }
         if (duty.dutyType == DutyType.annualLeave || annualLeaveDates.contains(entry.key)) {
           annualLeaveDates.add(entry.key);
-          final scheduled = allocated[entry.key] ??
-              (duty.source == RosterSource.manual && duty.recordedSpecialism != null
-                  ? duty : base[entry.key]);
+          final scheduled = RosterUpdateNotice.dutyForLeaveConflict(
+              duty.source == RosterSource.manual && duty.recordedSpecialism != null
+                  ? duty : base[entry.key], allocated[entry.key]);
           if (scheduled != null && !scheduled.date.isBefore(today) &&
               (scheduled.recordedSpecialism != null || RosterUpdateNotice.isTrainingDuty(
                 scheduled.amendmentCode, scheduled.turnNumber, scheduled.dutyType.name,

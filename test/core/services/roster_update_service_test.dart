@@ -1,5 +1,6 @@
 import 'package:roster_buddy/core/models/duty.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
+import 'package:roster_buddy/core/models/roster_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/core/services/roster_update_service.dart';
 
@@ -96,6 +97,26 @@ void main() {
       expect(notice(DutySpecialism.tractionTraining, {'amendment_code': 'TC'}).kind,
         'traction_training_not_shown');
     }
+  });
+
+  test('RR on block or floating/manual leave always requires manager authorisation', () {
+    for (final turn in ['221', '222', '223', '224', '225', '226']) {
+      final sheet = {...row('2319', '2026-11-02T12:00:00Z'), 'turn_number': turn, 'duty_type': 'working'};
+      for (final manual in [true, false]) {
+        final notice = RosterUpdateService.fromRows([sheet], payrollNumber: '52319',
+          since: DateTime.utc(2026, 11, 2),
+          annualLeaveDates: manual ? {} : {'2026-11-05'},
+          manualLeaveDates: manual ? {'2026-11-05'} : {}).single;
+        expect(notice.requiresManagerApproval, isTrue);
+        expect(notice.needsRescheduling, isTrue);
+        expect(notice.detail, contains('RR'));
+      }
+    }
+    final base = Duty(date: DateTime(2026, 11, 5), source: RosterSource.baseRoster,
+      dutyType: DutyType.working, turnNumber: '226');
+    final leave = Duty(date: base.date, source: RosterSource.fortyEightHour,
+      dutyType: DutyType.annualLeave);
+    expect(RosterUpdateNotice.dutyForLeaveConflict(base, leave), base);
   });
 
   test('training on leave asks for rescheduling and a later sheet can resolve it', () {

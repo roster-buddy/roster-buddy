@@ -14,12 +14,16 @@ enum DutySpecialism {
     tractionTraining => 'traction_training',
   };
 
+  static bool isRouteRefreshTurn(String? turn) =>
+      const {'221', '222', '223', '224', '225', '226', 'RR'}
+          .contains(turn?.trim().toUpperCase());
+
   bool matchesSheet(String? code, String? turn, String? type) {
     final amendment = code?.trim().toUpperCase();
     return switch (this) {
       routeRefresh => amendment == 'RR' ||
           (amendment != 'TT' && (type == 'working' || type == 'training') &&
-              const {'221', '222', '225'}.contains(turn?.trim())),
+              isRouteRefreshTurn(turn)),
       tractionTraining => amendment == 'TT',
     };
   }
@@ -61,17 +65,17 @@ class Duty {
   static bool isSpareTurn(String? value) =>
       const {'219', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
 
-  bool get isSpare => dutyType.countsAsWorking &&
+  bool get isSpare => dutyType.countsAsWorking && !isRouteRefresh &&
       (isSpareTurn(turnNumber) ||
           const {'SP', 'SPARE'}.contains(amendmentCode?.trim().toUpperCase()));
 
-  String? get displayTurnNumber => isSpare ? 'Spare' : turnNumber?.trim();
+  String? get displayTurnNumber => isRouteRefresh ? 'RR' : isSpare ? 'Spare' : turnNumber?.trim();
 
   String? get displayTurnLabel {
     final label = displayTurnNumber;
     return label == null || label.isEmpty
         ? null
-        : isSpare ? 'Spare' : 'Turn $label';
+        : isRouteRefresh || isSpare ? label : 'Turn $label';
   }
 
   /// Times are stored in 24-hour HH:mm format.
@@ -126,7 +130,8 @@ class Duty {
 
   DutySpecialism? get specialism => recordedSpecialism ??
       (dutyType.countsAsWorking &&
-          const {'221', '222', '225'}.contains(turnNumber?.trim())
+          DutySpecialism.routeRefresh.matchesSheet(
+            amendmentCode, turnNumber, dutyType.name)
           ? DutySpecialism.routeRefresh
           : null);
 

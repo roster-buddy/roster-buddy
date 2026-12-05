@@ -44,7 +44,8 @@ class RosterNotificationText {
       if (clock.hasMatch(start) && clock.hasMatch(finish))
         '${start.replaceAll(':', '')}–${finish.replaceAll(':', '')}',
       if (turn.trim().isNotEmpty)
-        Duty.isSpareTurn(turn) ? 'Spare' : 'T${turn.trim()}',
+        DutySpecialism.isRouteRefreshTurn(turn) ? 'RR'
+            : Duty.isSpareTurn(turn) ? 'Spare' : 'T${turn.trim()}',
     ].join(' ');
   }
 }

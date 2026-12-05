@@ -1093,11 +1093,28 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
   Future<void> _followUpOnLeave(RosterUpdateNotice notice) async {
     try {
       final date = displayStoredDate(notice.date);
+      DateTime? proposed;
+      if (notice.requiresManagerApproval) {
+        final original = DateTime.parse(notice.date);
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final first = today.isAfter(original) ? today : DateTime(original.year, original.month, original.day + 1);
+        proposed = await showDatePicker(
+          context: context, initialDate: first, firstDate: first,
+          lastDate: DateTime(first.year + 2, first.month, first.day),
+          helpText: 'Propose a new route refresh date',
+        );
+        if (proposed == null || !mounted) return;
+      }
       final driver = await driverNumberEmailLine();
       if (!mounted) return;
       final uri = _rosterBuddyMailUri(
-        subject: notice.needsRescheduling ? 'Reschedule ${notice.sheetDutyLabel} - $date' : 'Annual leave follow-up - $date',
-        body: notice.needsRescheduling
+        subject: notice.requiresManagerApproval
+            ? 'Manager authorisation required - route refresh - $date'
+            : notice.needsRescheduling ? 'Reschedule ${notice.sheetDutyLabel} - $date' : 'Annual leave follow-up - $date',
+        body: notice.requiresManagerApproval && proposed != null
+            ? 'I have annual leave on $date, when my route refresh is rostered. Please arrange manager authorisation to move the route refresh to ${displayDate(proposed)} and confirm the new date. My annual leave is to remain unchanged.\n\n$driver'
+            : notice.needsRescheduling
             ? 'Please can you reschedule my ${notice.sheetDutyLabel} on $date? I have annual leave that day.\n\n$driver'
             : 'Please can you confirm my annual leave for $date?\n\n'
             'The ${notice.source} sheet shows ${notice.sheetDutyLabel.toLowerCase()} '
@@ -1111,6 +1128,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
   }
 
   Future<void> _useRosteredShift(RosterUpdateNotice notice) async {
+    if (notice.needsRescheduling) return;
     var selected = notice.rosteredDuty;
     if (selected == null) {
       final date = DateTime.tryParse(notice.date);
@@ -11076,7 +11094,7 @@ class _CalendarPageState extends State<_CalendarPage> {
   String _shortDutyLabel(Duty duty) {
     switch (duty.dutyType) {
       case DutyType.working:
-        return duty.isSpare ? 'Spare' :
+        return duty.isRouteRefresh ? 'RR' : duty.isSpare ? 'Spare' :
             (duty.displayTurnNumber?.isNotEmpty == true
                 ? 'T${duty.displayTurnNumber}'
                 : 'Duty');
