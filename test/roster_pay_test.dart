@@ -55,6 +55,20 @@ void main() {
     );
   });
 
+  test('219 and spare abbreviations share display and pay baseline', () {
+    for (final code in ['219', 'Sp', 'SP', 'spare', ' Spare ']) {
+      final base = duty(date, '13:00', '21:45',
+          source: RosterSource.baseRoster, turn: code);
+      final allocated = duty(date, '13:37', '23:11',
+          source: RosterSource.sevenDay, turn: '209');
+      expect(base.turnNumber, code);
+      expect(base.displayTurnNumber, 'Spare');
+      expect(base.displayTurnLabel, 'Spare');
+      expect(calculatePayTurn(allocated, base, allocated, rates).overtimeMinutes, 49);
+    }
+    expect(duty(date, '13:00', '21:45', turn: '218').displayTurnLabel, 'Turn 218');
+  });
+
   test('Home rollover timer stays below browser delay limits after payday', () {
     final now = DateTime(2026, 12, 5, 9, 38);
     final period = PayPeriod.shownOnHome(now);

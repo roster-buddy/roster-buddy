@@ -3493,7 +3493,7 @@ class _DashboardPageState extends State<_DashboardPage> {
   String _dashboardWeekStatus(Duty duty) {
     switch (duty.dutyType) {
       case DutyType.working:
-        final String? turn = duty.turnNumber?.trim();
+        final String? turn = duty.displayTurnNumber;
 
         if (turn != null && turn.isNotEmpty) {
           return turn;
@@ -5170,9 +5170,7 @@ class _DashboardPageState extends State<_DashboardPage> {
           colour: workingGreen,
           description: _timeDescription(duty),
           detail: duty.specialism?.label ??
-              (duty.turnNumber?.trim().isNotEmpty == true
-                  ? 'Turn ${duty.turnNumber!.trim()}'
-                  : 'Working duty'),
+              duty.displayTurnLabel ?? 'Working duty',
         );
 
       case DutyType.training:
@@ -5482,8 +5480,8 @@ class _DutyHistoryEntry extends StatelessWidget {
 
     final List<String> details = <String>[];
 
-    if (duty.turnNumber?.trim().isNotEmpty == true) {
-      details.add('Turn ${duty.turnNumber!.trim()}');
+    if (duty.displayTurnLabel case final label?) {
+      details.add(label);
     }
 
     final String? bookOn = duty.bookOn?.trim();
@@ -11078,9 +11076,10 @@ class _CalendarPageState extends State<_CalendarPage> {
   String _shortDutyLabel(Duty duty) {
     switch (duty.dutyType) {
       case DutyType.working:
-        return duty.turnNumber?.trim().isNotEmpty == true
-            ? 'T${duty.turnNumber!.trim()}'
-            : 'Duty';
+        return duty.isSpare ? 'Spare' :
+            (duty.displayTurnNumber?.isNotEmpty == true
+                ? 'T${duty.displayTurnNumber}'
+                : 'Duty');
       case DutyType.training:
         return 'Training';
       case DutyType.medical:
@@ -11935,12 +11934,12 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
                   ? 'Loading rostered shift…'
                   : 'No booked shift on the current roster');
             }
-            final turn = shift.turnNumber?.trim();
+            final turn = shift.displayTurnLabel;
             return ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.schedule),
               title: Text(turn == null || turn.isEmpty
-                  ? 'Rostered shift' : 'Rostered shift · Turn $turn'),
+                  ? 'Rostered shift' : 'Rostered shift · $turn'),
               subtitle: Text('${shift.bookOn ?? '—'}–${shift.bookOff ?? '—'}'),
             );
           },
@@ -12012,7 +12011,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
             clock('Finish', off, overnight)]),
           const Divider(),
           Row(children: [
-            Expanded(child: Text(duty?.turnNumber?.trim().isNotEmpty == true ? 'Turn ${duty!.turnNumber}' : '',
+            Expanded(child: Text(duty?.displayTurnLabel ?? '',
               textAlign: TextAlign.center, style: TextStyle(color: shiftText, fontWeight: FontWeight.w800))),
             Expanded(child: canEditShiftTimes(date, on, off, DateTime.now()) && duty?.dutyType.countsAsWorking == true
               ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [

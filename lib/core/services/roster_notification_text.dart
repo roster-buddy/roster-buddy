@@ -1,4 +1,5 @@
 import '../models/duty_code.dart';
+import '../models/duty.dart';
 
 class RosterNotificationText {
   const RosterNotificationText._();
@@ -42,7 +43,8 @@ class RosterNotificationText {
       source,
       if (clock.hasMatch(start) && clock.hasMatch(finish))
         '${start.replaceAll(':', '')}–${finish.replaceAll(':', '')}',
-      if (turn.trim().isNotEmpty) 'T${turn.trim()}',
+      if (turn.trim().isNotEmpty)
+        Duty.isSpareTurn(turn) ? 'Spare' : 'T${turn.trim()}',
     ].join(' ');
   }
 }

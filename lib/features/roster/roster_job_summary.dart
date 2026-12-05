@@ -45,7 +45,7 @@ class RosterJobSummary extends StatelessWidget {
       for (final value in [
         _time(duty.bookOn),
         _time(duty.bookOff),
-        if (showTurn) duty.turnNumber?.trim().isNotEmpty == true ? duty.turnNumber!.trim() : '—',
+        if (showTurn) duty.displayTurnNumber?.isNotEmpty == true ? duty.displayTurnNumber! : '—',
       ])
         Text(
           value,

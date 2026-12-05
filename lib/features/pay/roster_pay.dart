@@ -182,8 +182,7 @@ measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
       (base?.dutyType == DutyType.restDay ||
           (duty.remarks ?? '').toUpperCase().contains('(RDW)'));
   final spare =
-      const {'SP', 'SPARE'}.contains(base?.turnNumber?.trim().toUpperCase()) ||
-      const {'SP', 'SPARE'}.contains(base?.amendmentCode?.trim().toUpperCase());
+      base?.isSpare == true;
   final bookedDuty = restDay
       ? (allocation?.dutyType.countsAsWorking == true ? allocation : null)
       : allocation ?? base;

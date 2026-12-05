@@ -57,6 +57,23 @@ class Duty {
   /// Prefixes such as WO are removed before storage.
   final String? turnNumber;
 
+  /// Keep the printed code for matching, history and job card lookups.
+  static bool isSpareTurn(String? value) =>
+      const {'219', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
+
+  bool get isSpare => dutyType.countsAsWorking &&
+      (isSpareTurn(turnNumber) ||
+          const {'SP', 'SPARE'}.contains(amendmentCode?.trim().toUpperCase()));
+
+  String? get displayTurnNumber => isSpare ? 'Spare' : turnNumber?.trim();
+
+  String? get displayTurnLabel {
+    final label = displayTurnNumber;
+    return label == null || label.isEmpty
+        ? null
+        : isSpare ? 'Spare' : 'Turn $label';
+  }
+
   /// Times are stored in 24-hour HH:mm format.
   final String? bookOn;
   final String? bookOff;
