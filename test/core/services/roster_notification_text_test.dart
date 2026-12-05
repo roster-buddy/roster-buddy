@@ -3,6 +3,15 @@ import 'package:roster_buddy/core/models/duty_code.dart';
 import 'package:roster_buddy/core/services/roster_notification_text.dart';
 
 void main() {
+  test('numbered spare and safety brief notifications use short labels', () {
+    for (final turn in ['217', '218', '219', '220']) {
+      expect(RosterNotificationText.detail('7D', '12:00', '20:45', turn), '7D 1200–2045 Spare');
+    }
+    for (final turn in ['228', '229', '230']) {
+      expect(RosterNotificationText.detail('7D', '12:00', '20:45', turn), '7D 1200–2045 Brief');
+    }
+  });
+
   test('compact allocated shift includes date, source, clocks and turn', () {
     expect(RosterNotificationText.title('2026-10-07', null, 'working', 'allocated'),
       'Shift allocated on 7/10/26');

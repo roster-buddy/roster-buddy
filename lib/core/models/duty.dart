@@ -63,19 +63,26 @@ class Duty {
 
   /// Keep the printed code for matching, history and job card lookups.
   static bool isSpareTurn(String? value) =>
-      const {'219', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
+      const {'217', '218', '219', '220', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
 
-  bool get isSpare => dutyType.countsAsWorking && !isRouteRefresh &&
+  static bool isSafetyBriefTurn(String? value) =>
+      const {'228', '229', '230', 'BRIEF'}.contains(value?.trim().toUpperCase());
+
+  bool get isSafetyBrief => dutyType.countsAsWorking && !isRouteRefresh &&
+      (isSafetyBriefTurn(turnNumber) || amendmentCode?.trim().toUpperCase() == 'TS');
+
+  bool get isSpare => dutyType.countsAsWorking && !isRouteRefresh && !isSafetyBrief &&
       (isSpareTurn(turnNumber) ||
           const {'SP', 'SPARE'}.contains(amendmentCode?.trim().toUpperCase()));
 
-  String? get displayTurnNumber => isRouteRefresh ? 'RR' : isSpare ? 'Spare' : turnNumber?.trim();
+  String? get displayTurnNumber => isRouteRefresh ? 'RR'
+      : isSafetyBrief ? 'Brief' : isSpare ? 'Spare' : turnNumber?.trim();
 
   String? get displayTurnLabel {
     final label = displayTurnNumber;
     return label == null || label.isEmpty
         ? null
-        : isRouteRefresh || isSpare ? label : 'Turn $label';
+        : isRouteRefresh || isSafetyBrief || isSpare ? label : 'Turn $label';
   }
 
   /// Times are stored in 24-hour HH:mm format.

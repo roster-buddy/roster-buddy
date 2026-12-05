@@ -5,6 +5,24 @@ import '../../../lib/core/models/duty_type.dart';
 import '../../../lib/core/models/roster_source.dart';
 
 void main() {
+  test('safety brief turns are displayed as Brief, not spare or route refresh', () {
+    for (final code in ['228', '229', '230']) {
+      for (final type in [DutyType.working, DutyType.training]) {
+        final duty = Duty(date: DateTime(2027, 1, 1), source: RosterSource.baseRoster,
+          dutyType: type, turnNumber: code);
+        expect(duty.isSafetyBrief, isTrue);
+        expect(duty.isSpare, isFalse);
+        expect(duty.isRouteRefresh, isFalse);
+        expect(duty.displayTurnNumber, 'Brief');
+        expect(duty.displayTurnLabel, 'Brief');
+        expect(duty.turnNumber, code);
+      }
+    }
+    final normal = Duty(date: DateTime(2027, 1, 1), source: RosterSource.baseRoster,
+      dutyType: DutyType.working, turnNumber: '227');
+    expect(normal.displayTurnNumber, '227');
+  });
+
   test('all six route refresh turns keep their printed codes but display RR', () {
     for (final code in ['221', '222', '223', '224', '225', '226', 'RR']) {
       final duty = Duty(date: DateTime(2027, 1, 1), source: RosterSource.baseRoster,

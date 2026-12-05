@@ -5203,7 +5203,7 @@ class _DashboardPageState extends State<_DashboardPage> {
           icon: Icons.school_outlined,
           colour: workingGreen,
           description: _timeDescriptionOrLabel(duty, 'Training'),
-          detail: duty.specialism?.label ?? 'Training',
+          detail: duty.specialism?.label ?? (duty.isSafetyBrief ? 'Brief' : 'Training'),
         );
 
       case DutyType.medical:
@@ -11101,7 +11101,7 @@ class _CalendarPageState extends State<_CalendarPage> {
   String _shortDutyLabel(Duty duty) {
     switch (duty.dutyType) {
       case DutyType.working:
-        return duty.isRouteRefresh ? 'RR' : duty.isSpare ? 'Spare' :
+        return duty.isRouteRefresh ? 'RR' : duty.isSafetyBrief ? 'Brief' : duty.isSpare ? 'Spare' :
             (duty.displayTurnNumber?.isNotEmpty == true
                 ? 'T${duty.displayTurnNumber}'
                 : 'Duty');

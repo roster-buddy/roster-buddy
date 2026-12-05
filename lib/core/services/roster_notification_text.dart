@@ -45,6 +45,7 @@ class RosterNotificationText {
         '${start.replaceAll(':', '')}–${finish.replaceAll(':', '')}',
       if (turn.trim().isNotEmpty)
         DutySpecialism.isRouteRefreshTurn(turn) ? 'RR'
+            : Duty.isSafetyBriefTurn(turn) ? 'Brief'
             : Duty.isSpareTurn(turn) ? 'Spare' : 'T${turn.trim()}',
     ].join(' ');
   }
