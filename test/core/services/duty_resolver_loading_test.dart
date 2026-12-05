@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/core/services/duty_resolver.dart';
+import 'package:roster_buddy/core/models/duty.dart';
+import 'package:roster_buddy/features/pay/roster_pay.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
@@ -44,11 +46,16 @@ void main() {
             {'duty_date': '2026-11-18', 'source': 'base_roster', 'duty_type': 'working',
               'turn_number': '221', 'driver_number': '3524'},
           ] : document == 'eq.next' ? [
+            {'duty_date': '2026-11-30', 'source': 'base_roster', 'duty_type': 'rest_day',
+              'driver_number': '3524'},
             {'duty_date': '2026-12-01', 'source': 'base_roster', 'duty_type': 'working',
               'turn_number': 'Sp', 'driver_number': '3524', 'rostered_minutes': 525},
             {'duty_date': '2026-12-02', 'source': 'base_roster', 'duty_type': 'working',
               'turn_number': '225', 'driver_number': '3524'},
           ] : path.endsWith('manual_duties') ? [
+            {'duty_date': '2026-11-30', 'duty_type': 'working', 'display_source': 'base',
+              'manual_change_type': 'manual_change', 'book_on': '12:30', 'book_off': '21:15',
+              'rostered_minutes': 525, 'remarks': 'Imported from roster photo'},
             {'duty_date': '2026-12-01', 'duty_type': 'working', 'display_source': 'base',
               'manual_change_type': 'manual_change', 'book_on': '13:37', 'book_off': '23:11'},
             {'duty_date': '2026-12-02', 'duty_type': 'rest_day', 'display_source': 'base'},
@@ -58,6 +65,8 @@ void main() {
             {'duty_date': '2026-12-05', 'duty_type': 'rest_day',
               'manual_change_type': 'manual_change', 'remarks': 'Mutual swap – duty swapped away'},
           ] : path.endsWith('document_duties') ? [
+            {'duty_date': '2026-11-30', 'source': '48_hour', 'duty_type': 'working',
+              'turn_number': '2210', 'payroll_number': '21910', 'book_on': '13:59', 'book_off': '23:25'},
             {'duty_date': '2026-12-02', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '209', 'payroll_number': '21910', 'book_on': '13:37', 'book_off': '23:11'},
             {'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
@@ -75,11 +84,15 @@ void main() {
     try {
       await client.auth.signInWithPassword(email: 'fixture@example.test', password: 'fixture');
       final baselineTypes = <String, String>{};
+      Map<String, Duty> baselines = {};
+      Map<String, Duty> allocations = {};
       String? spareTurn;
       int? spareMinutes;
       final result = await DutyResolver(supabase: client)
           .getResolvedDutiesForRange(DateTime(2026, 11, 23), DateTime(2026, 12, 9),
-            onRosterVersions: (base, _) {
+            onRosterVersions: (base, allocated) {
+              baselines = base;
+              allocations = allocated;
               spareTurn = base['2026-12-01']?.turnNumber;
               spareMinutes = base['2026-12-01']?.rosteredMinutes;
               baselineTypes.addAll(base.map((date, duty) => MapEntry(date, duty.dutyType.name)));
@@ -88,6 +101,18 @@ void main() {
       expect(reads, 11);
       expect(spareTurn, 'Sp');
       expect(spareMinutes, 525);
+      expect(baselineTypes['2026-11-30'], 'working');
+      final rates = PayRates(DateTime.utc(2026, 10, 4), '1257L',
+          [70000, 622, 650, 57.71, 0, 0, 0, 0]);
+      final monday = calculatePayTurn(result['2026-11-30']!,
+          baselines['2026-11-30'], allocations['2026-11-30'], rates);
+      expect(monday.restDay, isFalse);
+      expect(monday.flatPay, 0);
+      expect(monday.overtimeMinutes, 0);
+      final wednesday = calculatePayTurn(result['2026-12-02']!,
+          baselines['2026-12-02'], allocations['2026-12-02'], rates);
+      expect(wednesday.restDay, isTrue);
+      expect(wednesday.flatPay, 622);
       expect(baselineTypes['2026-12-02'], 'restDay');
       expect(baselineTypes['2026-12-04'], 'restDay');
       expect(baselineTypes['2026-12-05'], 'restDay');

@@ -411,12 +411,21 @@ class DutyResolver {
         duties.where((duty) => duty.source == RosterSource.baseRoster),
       ));
       // Approved swaps and BASE rest days override the projected pay baseline.
-      // A working edit displayed as BASE can contain the allocated duty times.
+      // Historical BASE-labelled working edits also correct a wrongly projected
+      // rest day (or missing base duty). If the printed base already says working,
+      // retain its original turn and duration, especially spare overtime.
       final baseEdits = _latestManualDutiesByDate(
         manualDutyResponse.whereType<Map<String, dynamic>>().where(
           (row) {
             final remarks = row['remarks']?.toString() ?? '';
-            return (row['display_source'] == 'base' &&
+            final projected = base[row['duty_date']?.toString()];
+            final correctsWorkingDay =
+                row['display_source'] == 'base' &&
+                row['duty_type'] == 'working' &&
+                row['manual_change_type'] == 'manual_change' &&
+                (projected == null || projected.dutyType == DutyType.restDay);
+            return correctsWorkingDay ||
+                (row['display_source'] == 'base' &&
                     row['duty_type'] == 'rest_day') ||
                 row['manual_change_type'] == 'moved_rest_day' ||
                 (row['manual_change_type'] == 'manual_change' &&
