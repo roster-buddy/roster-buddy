@@ -5992,12 +5992,20 @@ class _CalendarPageState extends State<_CalendarPage> {
             .lte('leave_date', _dateKey(calendarDates.last));
       }
 
-      final moves = await movesFuture;
-      final Map<String, Duty> dutiesByDate = await dutiesFuture;
-      final Map<String, AnnualLeaveRequest> leaveRequestsByDate =
-          await leaveRequestsFuture;
-      final List<dynamic> scheduledRequests = await scheduledRequestsFuture;
-      final Set<String> personalNoteDateKeys = await personalNoteDatesFuture;
+      // Attach listeners to all requests at once and never leave the calendar
+      // on an indefinite loading spinner if a connection stalls.
+      final results = await Future.wait<Object>([
+        movesFuture,
+        dutiesFuture,
+        leaveRequestsFuture,
+        scheduledRequestsFuture,
+        personalNoteDatesFuture,
+      ], eagerError: true).timeout(const Duration(seconds: 25));
+      final moves = results[0] as List<ShiftSwap>;
+      final dutiesByDate = results[1] as Map<String, Duty>;
+      final leaveRequestsByDate = results[2] as Map<String, AnnualLeaveRequest>;
+      final scheduledRequests = results[3] as List<dynamic>;
+      final personalNoteDateKeys = results[4] as Set<String>;
 
       final Set<String> scheduledDateKeys = scheduledRequests
           .whereType<Map<String, dynamic>>()
@@ -6036,7 +6044,9 @@ class _CalendarPageState extends State<_CalendarPage> {
         _isLoading = false;
         _loadError = error is DutyResolverException
             ? error.message
-            : 'Roster Buddy could not load this month.';
+            : error is TimeoutException
+                ? 'The calendar connection timed out. Tap Retry to load again.'
+                : 'Roster Buddy could not load this month.';
       });
     }
   }

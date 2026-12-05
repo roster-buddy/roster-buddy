@@ -55,6 +55,20 @@ void main() {
     );
   });
 
+  test('Home rollover timer stays below browser delay limits after payday', () {
+    final now = DateTime(2026, 12, 5, 9, 38);
+    final period = PayPeriod.shownOnHome(now);
+    expect(period.start, DateTime.utc(2026, 11, 29));
+    expect(period.rolloverDay, DateTime.utc(2027, 1, 2));
+    expect(period.homeRefreshDelay(now), const Duration(hours: 12));
+    expect(period.homeRefreshDelay(now).inMilliseconds, lessThan(2147483647));
+    final before = DateTime(2026, 12, 4, 23, 59, 30);
+    expect(PayPeriod.shownOnHome(before).homeRefreshDelay(before),
+        const Duration(seconds: 30));
+    expect(period.homeRefreshDelay(DateTime(2027, 1, 2)),
+        const Duration(seconds: 1));
+  });
+
   test(
     'short spare duty has no carryover and longer allocation is counted once',
     () {

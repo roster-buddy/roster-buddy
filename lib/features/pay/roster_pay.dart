@@ -37,6 +37,17 @@ class PayPeriod {
 
   DateTime get rolloverDay => payday.add(const Duration(days: 1));
 
+  // Browser timers use a signed 32-bit millisecond delay. A full four-week
+  // delay overflows that limit and may run immediately on Safari.
+  Duration homeRefreshDelay(DateTime now) {
+    final day = rolloverDay;
+    final midnight = DateTime(day.year, day.month, day.day);
+    final remaining = midnight.difference(now);
+    const maximum = Duration(hours: 12);
+    if (remaining <= Duration.zero) return const Duration(seconds: 1);
+    return remaining > maximum ? maximum : remaining;
+  }
+
   DateTime get end => start.add(const Duration(days: 27));
   DateTime get payday => end.add(const Duration(days: 6));
 

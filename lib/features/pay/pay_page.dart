@@ -111,13 +111,26 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
     final now = DateTime.now();
     _period = PayPeriod.shownOnHome(now);
     _estimate = PayStore(widget.userId).estimate(_period);
-    final day = _period.rolloverDay;
-    final midnight = DateTime(day.year, day.month, day.day);
-    _rollover?.cancel();
-    _rollover = Timer(midnight.difference(now), _refresh);
+    _scheduleRollover(now);
   }
 
-  void _refresh() => setState(_load);
+  void _scheduleRollover(DateTime now) {
+    _rollover?.cancel();
+    _rollover = Timer(_period.homeRefreshDelay(now), () {
+      if (!mounted) return;
+      final current = DateTime.now();
+      if (PayPeriod.shownOnHome(current).start != _period.start) {
+        _refresh();
+      } else {
+        // A bounded timer check does not fetch the roster or pay again.
+        _scheduleRollover(current);
+      }
+    });
+  }
+
+  void _refresh() {
+    if (mounted) setState(_load);
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
