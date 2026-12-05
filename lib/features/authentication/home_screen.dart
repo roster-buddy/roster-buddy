@@ -1,6 +1,7 @@
 import '../pay/overtime_timesheet_section.dart';
 import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
+import '../roster/route_refresh_move.dart';
 import '../upload/depot_documents_page.dart';
 import '../upload/base_roster_activation_page.dart';
 import '../upload/base_roster_setup_service.dart';
@@ -1098,23 +1099,29 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
         final original = DateTime.parse(notice.date);
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
-        final first = today.isAfter(original) ? today : DateTime(original.year, original.month, original.day + 1);
+        final first = RouteRefreshMove.firstSelectableDate(today, original);
         proposed = await showDatePicker(
-          context: context, initialDate: first, firstDate: first,
-          lastDate: DateTime(first.year + 2, first.month, first.day),
-          helpText: 'Propose a new route refresh date',
+          context: context, initialDate: first, firstDate: today,
+          lastDate: DateTime(today.year + 2, today.month, today.day),
+          selectableDayPredicate: (date) =>
+              RouteRefreshMove.isSelectable(date, today: today, original: original),
+          helpText: 'Choose route refresh date (Monday–Friday)',
+          errorInvalidText: 'Choose a Monday–Friday date other than the original date.',
         );
         if (proposed == null || !mounted) return;
+        if (!RouteRefreshMove.isSelectable(proposed, today: today, original: original)) {
+          _showMessage('Choose a Monday–Friday date other than the original date.');
+          return;
+        }
       }
       final driver = await driverNumberEmailLine();
       if (!mounted) return;
-      final uri = _rosterBuddyMailUri(
-        subject: notice.requiresManagerApproval
-            ? 'Manager authorisation required - route refresh - $date'
-            : notice.needsRescheduling ? 'Reschedule ${notice.sheetDutyLabel} - $date' : 'Annual leave follow-up - $date',
-        body: notice.requiresManagerApproval && proposed != null
-            ? 'I have annual leave on $date, when my route refresh is rostered. Please arrange manager authorisation to move the route refresh to ${displayDate(proposed)} and confirm the new date. My annual leave is to remain unchanged.\n\n$driver'
-            : notice.needsRescheduling
+      final uri = notice.requiresManagerApproval && proposed != null
+          ? RouteRefreshMove.email(original: DateTime.parse(notice.date),
+              proposed: proposed, today: DateTime.now(), driverDetails: driver)
+          : _rosterBuddyMailUri(
+        subject: notice.needsRescheduling ? 'Reschedule ${notice.sheetDutyLabel} - $date' : 'Annual leave follow-up - $date',
+        body: notice.needsRescheduling
             ? 'Please can you reschedule my ${notice.sheetDutyLabel} on $date? I have annual leave that day.\n\n$driver'
             : 'Please can you confirm my annual leave for $date?\n\n'
             'The ${notice.source} sheet shows ${notice.sheetDutyLabel.toLowerCase()} '
