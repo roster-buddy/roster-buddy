@@ -55,8 +55,8 @@ void main() {
     );
   });
 
-  test('217–220 and spare abbreviations share display and pay baseline', () {
-    for (final code in ['217', '218', '219', '220', 'Sp', 'SP', 'spare', ' Spare ']) {
+  test('217–220, 616–617 and spare abbreviations share display and pay baseline', () {
+    for (final code in ['217', '218', '219', '220', '616', '617', 'Sp', 'SP', 'spare', ' Spare ']) {
       final base = duty(date, '13:00', '21:45',
           source: RosterSource.baseRoster, turn: code);
       final allocated = duty(date, '13:37', '23:11',

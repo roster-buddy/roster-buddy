@@ -63,10 +63,10 @@ class Duty {
 
   /// Keep the printed code for matching, history and job card lookups.
   static bool isSpareTurn(String? value) =>
-      const {'217', '218', '219', '220', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
+      const {'217', '218', '219', '220', '616', '617', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
 
   static bool isSafetyBriefTurn(String? value) =>
-      const {'228', '229', '230', 'BRIEF'}.contains(value?.trim().toUpperCase());
+      const {'227', '228', '229', '230', 'BRIEF'}.contains(value?.trim().toUpperCase());
 
   bool get isSafetyBrief => dutyType.countsAsWorking && !isRouteRefresh &&
       (isSafetyBriefTurn(turnNumber) || amendmentCode?.trim().toUpperCase() == 'TS');

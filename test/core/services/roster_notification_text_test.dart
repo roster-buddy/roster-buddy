@@ -4,10 +4,10 @@ import 'package:roster_buddy/core/services/roster_notification_text.dart';
 
 void main() {
   test('numbered spare and safety brief notifications use short labels', () {
-    for (final turn in ['217', '218', '219', '220']) {
+    for (final turn in ['217', '218', '219', '220', '616', '617']) {
       expect(RosterNotificationText.detail('7D', '12:00', '20:45', turn), '7D 1200–2045 Spare');
     }
-    for (final turn in ['228', '229', '230']) {
+    for (final turn in ['227', '228', '229', '230']) {
       expect(RosterNotificationText.detail('7D', '12:00', '20:45', turn), '7D 1200–2045 Brief');
     }
   });
