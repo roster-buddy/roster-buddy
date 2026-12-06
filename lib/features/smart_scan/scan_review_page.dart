@@ -32,7 +32,17 @@ extension ScanDocumentLabel on DocumentType {
   };
 }
 
-class ReviewedDocument {
+abstract class ScanReviewResult {
+  const ScanReviewResult();
+}
+
+/// A private timesheet is never passed to the shared depot roster importer.
+class ReviewedTimesheet extends ScanReviewResult {
+  const ReviewedTimesheet(this.pages);
+  final List<SmartScanResult> pages;
+}
+
+class ReviewedDocument extends ScanReviewResult {
   const ReviewedDocument(this.type, this.result, this.activation, {this.baseRosterPages});
   final DocumentType type;
   final ParseResult result;
@@ -519,6 +529,12 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                       : () => _checkDocumentType(type),
                   child: Text(type.scanLabel),
                 ),
+            FilledButton.tonal(
+              onPressed: () => Navigator.pop(
+                context, ReviewedTimesheet(List<SmartScanResult>.unmodifiable(_pages!)),
+              ),
+              child: const Text('Time Sheet'),
+            ),
           ],
         ),
         if (_pages!.any((p) => p.confidence != null && p.confidence! < 65))

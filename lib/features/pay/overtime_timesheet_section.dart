@@ -11,18 +11,21 @@ import 'roster_pay.dart';
 import 'timesheet_overtime_rows.dart';
 import '../smart_scan/smart_scan_local_engine.dart';
 import '../smart_scan/smart_scan_page_text_reconstructor.dart';
+import '../smart_scan/smart_scan_result.dart';
 
 class OvertimeTimesheetSection extends StatefulWidget {
   const OvertimeTimesheetSection({
     required this.userId,
     required this.refreshVersion,
     this.showUploadWhenEmpty = false,
+    this.initialScanPages,
     super.key,
   });
 
   final String userId;
   final int refreshVersion;
   final bool showUploadWhenEmpty;
+  final List<SmartScanResult>? initialScanPages;
 
   @override
   State<OvertimeTimesheetSection> createState() => _OvertimeTimesheetSectionState();
@@ -39,6 +42,38 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   final _confirmed = <String>{};
   late Future<List<_OvertimeEntry>> _entries = _load();
   bool _scanning = false;
+  String? _scanSummary;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialScanPages != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkSelectedPages();
+      });
+    }
+  }
+
+  Future<void> _checkSelectedPages({bool reload = false}) async {
+    final pages = widget.initialScanPages;
+    if (pages == null || _scanning) return;
+    setState(() {
+      _scanning = true;
+      _scanSummary = null;
+      if (reload) _entries = _load();
+    });
+    try {
+      final entries = await _entries;
+      if (!mounted) return;
+      await _confirmPages(pages, entries.where(
+        (entry) => !_confirmed.contains(_key(entry.duty))).toList());
+    } catch (_) {
+      if (mounted) setState(() => _scanSummary =
+          'Could not check this timesheet. Retry using the selected scan.');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
 
   String _key(Duty duty) =>
       'pay.${widget.userId}.timesheet-confirmed.${payDateKey(duty.date)}';
@@ -192,6 +227,16 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           ? await SmartScanEngine.recognisePdf(bytes: bytes, fileName: file.name)
           : [await SmartScanEngine.recogniseImage(bytes: bytes, fileName: file.name)];
       if (!mounted) return;
+      await _confirmPages(pages, pending);
+    } catch (_) {
+      _notice('Could not read this timesheet. You can still review entries manually.');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _confirmPages(List<SmartScanResult> pages,
+      List<_OvertimeEntry> pending) async {
       final rows = {
         for (final page in pages)
           ...timesheetOvertimeRows(page.fullText),
@@ -209,12 +254,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             candidates.single.workedOff == entry.duty.bookOff &&
             await _save(entry, 'confirmed')) matched++;
       }
-      _notice('$matched overtime ${matched == 1 ? 'entry' : 'entries'} confirmed. Unmatched entries stay pending.');
-    } catch (_) {
-      _notice('Could not read this timesheet. You can still review entries manually.');
-    } finally {
-      if (mounted) setState(() => _scanning = false);
-    }
+      final summary = '$matched overtime ${matched == 1 ? 'entry' : 'entries'} confirmed. Unmatched entries stay pending.';
+      if (mounted) setState(() => _scanSummary = summary);
+      _notice(summary);
   }
 
   @override
@@ -245,7 +287,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           ),
           const SizedBox(height: 4),
           const Text('Check recorded overtime against Tuesday’s timesheet.'),
-          if ((pending.isNotEmpty || widget.showUploadWhenEmpty) &&
+          if (widget.initialScanPages != null) ...[
+            if (_scanning) const Text('Checking selected timesheet…'),
+            if (_scanSummary != null) Text(_scanSummary!),
+            OutlinedButton.icon(
+              onPressed: _scanning ? null : () => _checkSelectedPages(reload: true),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Check selected timesheet again'),
+            ),
+          ] else if ((pending.isNotEmpty || widget.showUploadWhenEmpty) &&
               SmartScanEngine.isSupported)
             OutlinedButton.icon(
               onPressed: _scanning || !snapshot.hasData ||

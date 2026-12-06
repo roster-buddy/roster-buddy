@@ -10,7 +10,7 @@ Future<UploadSource?> chooseUploadSource(BuildContext context, {bool isWeb = kIs
   return showCupertinoModalPopup<UploadSource>(
     context: context,
     builder: (sheetContext) => CupertinoActionSheet(
-      title: const Text('Add a roster document'),
+      title: const Text('Add a document'),
       actions: [
         CupertinoActionSheetAction(
           onPressed: () => Navigator.pop(sheetContext, UploadSource.camera),

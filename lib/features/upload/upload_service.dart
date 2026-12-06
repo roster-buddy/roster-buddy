@@ -78,8 +78,8 @@ class UploadService {
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text('${pages.length} page(s) selected'),
-          content: const Text('Add the remaining roster photos before scanning. '
-              'Keep the pages in roster order.'),
+          content: const Text('Add the remaining document photos before scanning. '
+              'Keep the pages in document order.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Add another page')),

@@ -48,6 +48,30 @@ void main() {
     ],
   );
 
+  testWidgets('Time Sheet returns the same scan without roster parsing or another file picker', (tester) async {
+    ScanReviewResult? reviewed;
+    var scans = 0;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+      Scaffold(body: TextButton(child: const Text('Upload'), onPressed: () async {
+        reviewed = await Navigator.of(context).push<ScanReviewResult>(
+          MaterialPageRoute(builder: (_) => ScanReviewPage(
+            upload: upload,
+            readDocument: (_) async { scans++; return pages; },
+            parseDocument: (_, _, _) async {
+              fail('Time sheets must not enter the shared roster parser');
+            },
+          )),
+        );
+      })),
+    )));
+    await tester.tap(find.text('Upload'));
+    await tester.pumpAndSettle();
+    await chooseType(tester, 'Time Sheet');
+    expect(reviewed, isA<ReviewedTimesheet>());
+    expect((reviewed as ReviewedTimesheet).pages.single, same(pages.single));
+    expect(scans, 1);
+  });
+
   testWidgets('reviews dates and payroll before returning the exact import', (
     tester,
   ) async {
