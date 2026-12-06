@@ -227,6 +227,7 @@ class PayEstimate {
     this.safetyBrief,
     this.taxCode, {
     this.excludedRestDays = const {},
+    this.scheduledRestDays = const [],
     this.manualOvertimeMinutes,
     this.manualOvertimeRate = 0,
   });
@@ -234,6 +235,7 @@ class PayEstimate {
   final PayPeriod period;
   final List<PayTurn> rosteredTurns;
   final Set<String> excludedRestDays;
+  final List<PayTurn> scheduledRestDays;
   final int? manualOvertimeMinutes;
   final double manualOvertimeRate;
 
@@ -244,6 +246,21 @@ class PayEstimate {
             !excludedRestDays.contains(payDateKey(turn.duty.date)),
       )
       .toList();
+
+  List<PayTurn> get plannedRestDays => scheduledRestDays
+      .where((turn) => !excludedRestDays.contains(payDateKey(turn.duty.date)))
+      .toList();
+
+  // Forecast only: do not add future RDW to the completed-day count.
+  PayEstimate get projected => PayEstimate(
+    period, [...rosteredTurns, ...plannedRestDays], basic, brass, pension,
+    other, safetyBrief, taxCode, excludedRestDays: excludedRestDays,
+    manualOvertimeMinutes: manualOvertimeMinutes,
+    manualOvertimeRate: manualOvertimeRate,
+  );
+
+  List<PayTurn> get breakdownTurns => [...turns, ...plannedRestDays]
+      ..sort((a, b) => a.duty.date.compareTo(b.duty.date));
 
   Iterable<PayTurn> get recordedRestDays =>
       rosteredTurns.where((turn) => turn.restDay);

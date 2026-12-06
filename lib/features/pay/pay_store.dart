@@ -97,6 +97,7 @@ class PayStore {
       },
     );
     final turns = <PayTurn>[];
+    final scheduledRestDays = <PayTurn>[];
     final now = DateTime.now();
     var basic = 0.0;
     for (
@@ -110,7 +111,14 @@ class PayStore {
       final duty = duties[key];
       if (duty == null || !duty.dutyType.countsAsWorking) continue;
       final turn = calculatePayTurn(duty, base[key], allocated[key], rates);
-      if (turn.isPayableAt(now)) turns.add(turn);
+      if (turn.isPayableAt(now)) {
+        turns.add(turn);
+      } else if (turn.restDay &&
+          (allocated[key]?.dutyType.countsAsWorking == true ||
+              (duty.remarks ?? '').toUpperCase().contains('(RDW)'))) {
+        // Only an allocated or explicitly recorded shift, not an open request.
+        scheduledRestDays.add(turn);
+      }
     }
     final deductions = rateFor(period.end);
     final excluded = await _prefs.getStringList(_restDayKey(period));
@@ -124,6 +132,7 @@ class PayStore {
       deductions.safetyBrief,
       deductions.taxCode,
       excludedRestDays: excluded?.toSet() ?? {},
+      scheduledRestDays: scheduledRestDays,
       manualOvertimeMinutes: await _prefs.getInt(_overtimeKey(period)),
       manualOvertimeRate: deductions.overtime,
     );

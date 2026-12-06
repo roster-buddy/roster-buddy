@@ -149,6 +149,30 @@ void main() {
     expect(edited.gross, 5000 + rates.restDay);
   });
 
+  test('scheduled RDW is visible in forecasts but not completed pay or worked count', () {
+    final day = DateTime(2026, 12, 14);
+    final allocated = duty(day, '05:04', '13:54',
+        source: RosterSource.sevenDay, turn: '205');
+    final rest = Duty(date: day, source: RosterSource.baseRoster,
+        dutyType: DutyType.restDay);
+    final turn = calculatePayTurn(allocated, rest, allocated, rates);
+    expect(turn.isPayableAt(DateTime(2026, 12, 7)), isFalse);
+    expect(turn.isPayableAt(DateTime(2026, 12, 14, 13, 54)), isTrue);
+    final estimate = PayEstimate(PayPeriod.containing(day), [],
+        5000, 0, 0, 0, 0, '1257L', scheduledRestDays: [turn]);
+    expect(estimate.restDays, isEmpty);
+    expect(estimate.recordedRestDays, isEmpty);
+    expect(estimate.gross, 5000);
+    expect(estimate.plannedRestDays, [turn]);
+    expect(estimate.breakdownTurns, [turn]);
+    expect(estimate.projected.gross, 5000 + rates.restDay);
+    final completed = PayEstimate(PayPeriod.containing(day), [turn],
+        5000, 0, 0, 0, 0, '1257L');
+    expect(completed.restDays.length, 1);
+    expect(completed.plannedRestDays, isEmpty);
+    expect(completed.projected.gross, estimate.projected.gross);
+  });
+
   test('rest-day pay excludes scheduled and in-progress overnight turns', () {
     final planned = calculatePayTurn(
       duty(date, '18:00', '01:00'),

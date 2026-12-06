@@ -163,7 +163,7 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
     builder: (context, snapshot) {
       final data = snapshot.data;
       final estimate = data?.period.start == _period.start ? data : null;
-      final net = estimate?.net;
+      final net = estimate?.projected.net;
       return PayAccentCard(
         onTap: () => openPayCalculator(context, period: _period),
         child: ListTile(
@@ -185,6 +185,8 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
               Text(
                 'Pay for ${displayDate(_period.start)} – ${displayDate(_period.end)}',
               ),
+              if (estimate?.plannedRestDays.isNotEmpty == true)
+                const Text('Includes scheduled rest-day working'),
             ],
           ),
           trailing: const Icon(Icons.chevron_right),
@@ -337,6 +339,12 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                           subtitle: _worked(estimate.restDays.length),
                           onTap: () => _editRestDays(estimate),
                         ),
+                        if (estimate.plannedRestDays.isNotEmpty)
+                          _amount(
+                            'Scheduled rest-day working',
+                            estimate.flatPayFor(estimate.plannedRestDays),
+                            subtitle: '${estimate.plannedRestDays.length} scheduled · not yet worked',
+                          ),
                         if (estimate.sundays.isNotEmpty)
                           _amount(
                             'Sunday working',
@@ -344,6 +352,11 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                             subtitle: _worked(estimate.sundays.length),
                           ),
                         _amount('Gross pay', estimate.gross),
+                        if (estimate.plannedRestDays.isNotEmpty) ...[
+                          _amount('Projected gross pay', estimate.projected.gross),
+                          if (estimate.projected.net case final projectedNet?)
+                            _amount('Projected take-home', projectedNet),
+                        ],
                       ],
                     ),
                   ),
@@ -582,9 +595,9 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                 subtitle: const Text('Individual duties below show the roster figures.'),
                 trailing: Text(payMoney(estimate.overtimePay)),
               ),
-            if (estimate.turns.isEmpty)
+            if (estimate.breakdownTurns.isEmpty)
               const ListTile(title: Text('No working duties found')),
-            for (final turn in estimate.turns)
+            for (final turn in estimate.breakdownTurns)
               PayAccentCard(
                 child: ExpansionTile(
                   title: Text(displayDate(turn.duty.date)),
@@ -592,11 +605,11 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                     turn.sunday
                         ? 'Sunday working'
                         : turn.restDay
-                        ? 'Rest-day working${turn.overtimeMinutes > 0
+                        ? '${estimate.plannedRestDays.contains(turn) ? 'Scheduled rest-day working' : 'Rest-day working'}${turn.overtimeMinutes > 0
                             ? ' · ${_minutes(turn.overtimeMinutes)} overtime' : ''}'
                         : '${_minutes(turn.overtimeMinutes)} overtime',
                   ),
-                  trailing: Text(payMoney(turn.amount)),
+                  trailing: Text('${estimate.plannedRestDays.contains(turn) ? '~' : ''}${payMoney(turn.amount)}'),
                   children: [
                     if (turn.restDay) ...[
                       ListTile(
