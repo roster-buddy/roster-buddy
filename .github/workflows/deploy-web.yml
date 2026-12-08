@@ -42,25 +42,40 @@ jobs:
 
       - name: Use the Ubuntu HTTPS package mirror
         run: |
-          sudo find /etc/apt/sources.list.d -type f \( -name '*.sources' -o -name '*.list' \) \
-            -exec sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' {} +
-          if [ -f /etc/apt/sources.list ]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list
-          fi
+          # Hosted runners may use mirror+file:/etc/apt/apt-mirrors.txt,
+          # not just the older Azure mirror in ubuntu.sources.
+          rewrite_mirror() {
+            sudo sed -Ei \
+              -e 's|https?://([[:alnum:]-]+\.)*archive\.ubuntu\.com/ubuntu/?|https://archive.ubuntu.com/ubuntu/|g' \
+              -e 's|http://security\.ubuntu\.com/ubuntu/?|https://security.ubuntu.com/ubuntu/|g' \
+              "$@"
+          }
+          while IFS= read -r -d '' file; do
+            rewrite_mirror "$file"
+          done < <(find /etc/apt/sources.list.d -type f \( -name '*.sources' -o -name '*.list' \) -print0)
+          for file in /etc/apt/sources.list /etc/apt/apt-mirrors.txt; do
+            if [ -f "$file" ]; then rewrite_mirror "$file"; fi
+          done
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-roster-ci-network >/dev/null
 
-      - name: Prepare browser scanner
-        # Playwright's Ubuntu browser dependencies can take longer than ten
-        # minutes on a fresh runner. Keep real browser checks enabled.
-        timeout-minutes: 30
+      - name: Prepare browser scanner assets
+        timeout-minutes: 15
         run: |
           npm ci --prefix browser-scanner
           npm test --prefix browser-scanner
           node --test browser-scanner/push.test.mjs
           npm run prepare-assets --prefix browser-scanner
-          cd browser-scanner
-          npx playwright install --with-deps chromium webkit
-          npm run test-browser
-          cd ..
+
+      - name: Install browser test dependencies
+        # Give dependency installation its own budget; never skip real tests.
+        timeout-minutes: 45
+        working-directory: browser-scanner
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Run browser scanner accuracy tests
+        timeout-minutes: 30
+        run: |
+          npm run test-browser --prefix browser-scanner
           dart run browser-scanner/validate.dart
 
       - name: Build web app
