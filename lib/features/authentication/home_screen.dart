@@ -20,6 +20,7 @@ import '../upload/document_opener.dart';
 import '../upload/job_card_viewer.dart';
 import '../../core/services/roster_update_service.dart';
 import '../roster/roster_job_summary.dart';
+import '../roster/calendar_day_header.dart';
 import 'sign_out.dart';
 import 'access_pending_screen.dart';
 import 'app_access_service.dart';
@@ -7315,6 +7316,9 @@ class _CalendarPageState extends State<_CalendarPage> {
 
     final selectableRestDayDuty =
         isGrantedAnnualLeave && _restDayRequired == null ? null : duty;
+    final showRestDayCheckbox = _restDayPicker != null &&
+        _canSelectRestDay(date, selectableRestDayDuty);
+    final selectedRestDay = _restDaySelected.contains(_dateKey(date));
 
     return Opacity(
       opacity: belongsToDisplayedMonth ? 1 : 0.42,
@@ -7379,21 +7383,11 @@ class _CalendarPageState extends State<_CalendarPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        date.day.toString(),
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: foreground,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    if (duty != null || isGrantedAnnualLeave || hasPersonalNote)
-                      Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Container(
+                CalendarDayHeader(
+                  day: date.day,
+                  foreground: foreground,
+                  sourceBadge: duty != null || isGrantedAnnualLeave || hasPersonalNote
+                      ? Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 4,
                         vertical: 1,
@@ -7421,30 +7415,8 @@ class _CalendarPageState extends State<_CalendarPage> {
                           fontWeight: FontWeight.w900,
                         ),
                       ),
-                    ),)),
-                    if (_restDayPicker != null && _canSelectRestDay(date, selectableRestDayDuty))
-                      SizedBox(width: 22, height: 22, child: Checkbox(
-                        value: _restDaySelected.contains(_dateKey(date)),
-                        fillColor: const WidgetStatePropertyAll(Colors.white),
-                        checkColor: railwayBlue,
-                        onChanged: (_) => _toggleRestDayDate(date, selectableRestDayDuty),
-                      )),
-                    if (isSelectedAnnualLeaveDate ||
-                        isSelectedAnnualLeaveCancellationDate)
-                      Container(
-                        width: 18,
-                        height: 18,
-                        decoration: const BoxDecoration(
-                          color: leaveRed,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.check,
-                          size: 13,
-                          color: Colors.white,
-                        ),
-                      ),
-                  ],
+                    )
+                      : null,
                 ),
                 if (isAdvanceAnnualLeave && !isGrantedAnnualLeave) ...[
                   const SizedBox(height: 3),
@@ -7505,7 +7477,39 @@ class _CalendarPageState extends State<_CalendarPage> {
                     ),
                   ),
                 ],
-                const Spacer(),
+                if (showRestDayCheckbox)
+                  Expanded(
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Checkbox(
+                            value: selectedRestDay,
+                            fillColor: const WidgetStatePropertyAll(Colors.white),
+                            checkColor: railwayBlue,
+                            onChanged: (_) => _toggleRestDayDate(date, selectableRestDayDuty),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else if (isSelectedAnnualLeaveDate || isSelectedAnnualLeaveCancellationDate)
+                  const Expanded(
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: CircleAvatar(
+                          radius: 9,
+                          backgroundColor: leaveRed,
+                          child: Icon(Icons.check, size: 13, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
                 if (duty != null || isGrantedAnnualLeave) ...[
                   if (!isGrantedAnnualLeave && RosterJobSummary.appliesTo(duty))
                     RosterJobSummary(duty: duty!, foreground: foreground, fontSize: 10)
