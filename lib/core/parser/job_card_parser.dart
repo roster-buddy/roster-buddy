@@ -12,7 +12,7 @@ class JobCardParser implements BaseParser {
   final JobCardPageSplitter pageSplitter;
 
   static final RegExp _turnCodePattern = RegExp(
-    r'\bW[O0Q]\s*[-:]?\s*(\d{2,4})\b',
+    r'\bW[O0Q]\s*[-:]?\s*(\d{1,4})\b',
     caseSensitive: false,
   );
 
@@ -130,9 +130,8 @@ class JobCardParser implements BaseParser {
       return null;
     }
 
-    final String? turnNumber = ParserUtils.normaliseTurnNumber(
-      turnMatch.group(0),
-    );
+    // The capture contains only the printed digits, not the depot prefix.
+    final String? turnNumber = turnMatch.group(1);
 
     if (turnNumber == null || turnNumber.isEmpty) {
       return null;
@@ -208,12 +207,12 @@ class JobCardParser implements BaseParser {
     // Column OCR can put unrelated timetable text after the From date.
     const date = r'(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\b';
     final from = RegExp(
-      r'^\s*FROM[ \t]*[:\-]?[ \t]*' + date,
+      r'^\s*FROM[ \t]*[:\-]?\s*' + date,
       caseSensitive: false,
       multiLine: true,
     ).firstMatch(text);
     final to = RegExp(
-      r'^\s*TO[ \t]*[:\-]?[ \t]*' + date,
+      r'^\s*TO[ \t]*[:\-]?\s*' + date,
       caseSensitive: false,
       multiLine: true,
     ).firstMatch(text);
@@ -263,7 +262,7 @@ class JobCardParser implements BaseParser {
   JobCardPlanType _extractPlanType(String text) {
     final String upper = text.toUpperCase();
     final String? headingPlan = RegExp(
-      r'\b(VSTP|STP|LTP)[ \t]+W[O0Q][ \t]*[-:]?[ \t]*\d{2,4}\b',
+      r'\b(VSTP|STP|LTP)[ \t]+W[O0Q][ \t]*[-:]?[ \t]*\d{1,4}\b',
     ).firstMatch(upper)?.group(1);
 
     if (headingPlan == 'VSTP' ||

@@ -119,6 +119,45 @@ VSTP train movement
       expect(card.isValidOn(DateTime(2026, 11, 13)), isFalse);
     });
 
+    test('extracts all 16 original Sunday LTP headers without false turns', () async {
+      const parser = JobCardParser();
+      const rows = <List<String>>[
+        ["1","07:19","15:53","08:34"],
+        ["2","07:44","13:38","05:54"],
+        ["3","07:53","17:38","09:45"],
+        ["4","08:43","17:14","08:31"],
+        ["5","08:27","15:14","06:47"],
+        ["6","13:59","22:53","08:54"],
+        ["7","15:35","00:13","08:38"],
+        ["8","15:40","00:27","08:47"],
+        ["9","17:40","00:54","07:14"],
+        ["10","17:59","23:40","05:41"],
+        ["9001","07:19","16:04","08:45"],
+        ["9002","08:00","16:45","08:45"],
+        ["9003","09:00","17:45","08:45"],
+        ["9004","14:00","22:45","08:45"],
+        ["9005","15:00","23:45","08:45"],
+        ["9006","16:09","00:54","08:45"],
+      ];
+      final result = await parser.parse(pageText: [
+        for (final row in rows)
+          'Created 07/12/26 1158\nLTP WO${row[0]} SUN\nLTP WO${row[0]}\nDVR\n'
+          'On\n${row[1]}\nOff\n${row[2]}\nHrs\n${row[3]}\nDays SUN\n'
+          'From 13/12/26\nTo\n09/05/27\nWO103 CONDUCTOR AS PASS\nWO2',
+      ]);
+      expect(result.hasBlockingWarnings, isFalse);
+      expect(result.jobCards, hasLength(16));
+      for (var i = 0; i < rows.length; i++) {
+        final card = result.jobCards[i];
+        expect(card.turnNumber, rows[i][0]);
+        expect(card.bookOn, rows[i][1]);
+        expect(card.bookOff, rows[i][2]);
+        expect(card.validFrom, DateTime(2026, 12, 13));
+        expect(card.validTo, DateTime(2027, 5, 9));
+        expect(card.dayCode, 'SUN');
+      }
+    });
+
     test('blocks import when required fields are missing', () async {
       const JobCardParser parser = JobCardParser();
 

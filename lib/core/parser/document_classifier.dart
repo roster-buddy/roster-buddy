@@ -74,7 +74,7 @@ class DocumentClassifier {
 
   bool _looksLikeJobCard(String text) {
     return RegExp(r'\bJOB\s+CARD\b').hasMatch(text) ||
-        (RegExp(r'\bW[O0Q]\s*[-:]?\s*\d{2,4}\b').hasMatch(text) &&
+        (RegExp(r'\bW[O0Q]\s*[-:]?\s*\d{1,4}\b').hasMatch(text) &&
             RegExp(r'\b(?:DAY(?:\s+CODE)?|DAYS?|APPLIES)\s*[:\-]?\s*(?:SUN|SU|SO|SAO|SX)\b').hasMatch(text));
   }
 }

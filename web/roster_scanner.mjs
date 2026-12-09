@@ -36,14 +36,42 @@ export async function renderJobCardPage(bytes, pageNumber) {
 if (typeof window !== 'undefined') window.rosterRenderJobCardPage = renderJobCardPage;
 
 // Use searchable PDF headers when all required labelled fields are present.
-export function readJobCardHeader(text) {
-  const headerText = text.replace(/[ \t]+/g, ' ').trim();
-  const heading = /^(?:LTP|STP|VSTP)\s+WO\d{2,4}\s+\w+\s*$/im;
-  const validity = /^(?:VALID FROM|FROM)\s+\d{2}\/\d{2}\/\d{2,4}\s+TO\s+\d{2}\/\d{2}\/\d{2,4}\s*$/im;
-  const bookOn = /^(?:BOOK )?ON\s+\d{2}:\d{2}\s*$/im;
-  const bookOff = /^(?:BOOK )?OFF\s+\d{2}:\d{2}\s*$/im;
-  if (![heading, validity, bookOn, bookOff].every(pattern => pattern.test(headerText))) return null;
-  return headerText;
+export function readJobCardHeader(text, summaryText = text) {
+  // PDF text items may put the label and its value on different lines.
+  // Restrict field lookup to the header, before the working instructions.
+  const source = summaryText.replace(/\s+/g, ' ').trim();
+  const heading = /\b(VSTP|STP|LTP)\s+WO(\d{1,4})\s+(SUN|SU|SO|SAO|SX|(?:TH|[MTWFS])+(?:O|X))\b/i;
+  const title = heading.exec(source);
+  if (!title) return null;
+  const section = source.slice(title.index + title[0].length).split(/\bBTP\b/i)[0].slice(0, 1200);
+  const on = /\b(?:BOOK )?ON\s+((?:[01]\d|2[0-3]):[0-5]\d)\b/i.exec(section);
+  const off = /\b(?:BOOK )?OFF\s+((?:[01]\d|2[0-3]):[0-5]\d)\b/i.exec(section);
+  const from = /\b(?:VALID(?:ITY)?\s+)?FROM\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\b/i.exec(section);
+  const to = /\bTO\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\b/i.exec(section);
+  if (!on || !off || !from || !to) return null;
+  const hours = /\bHRS\s+(\d{1,2}:[0-5]\d)\b/i.exec(section);
+  const minutes = s => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1]);
+  if (hours && minutes(hours[1]) !== (minutes(off[1]) - minutes(on[1]) + 1440) % 1440) return null;
+  const [, plan, turn, day] = title;
+  // Canonical header first, followed by the complete original working text.
+  return [title[0].replace(/\s+/g, ' '), 'Days ' + day,
+    'From ' + from[1] + ' To ' + to[1], 'On ' + on[1], 'Off ' + off[1],
+    ...(hours ? ['Hrs ' + hours[1]] : []), text.trim()].join('\n');
+}
+
+// Use PDF positions as a fallback if text extraction interleaves columns.
+function positionedJobCardSummary(items, viewport) {
+  const rows = [];
+  for (const item of items) {
+    if (!item.str?.trim() || !item.transform) continue;
+    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+    if (y > viewport.height * .215 || (y > viewport.height * .065 && x > viewport.width * .21)) continue;
+    let row = rows.find(row => Math.abs(row.y - y) < 3);
+    if (!row) { row = {y, items: []}; rows.push(row); }
+    row.items.push({x, text: item.str});
+  }
+  return rows.sort((a,b) => a.y-b.y).map(row =>
+    row.items.sort((a,b) => a.x-b.x).map(item => item.text).join(' ')).join('\n');
 }
 
 async function renderCardRegion(page, bounds, makeCanvas) {
@@ -152,7 +180,7 @@ export async function recogniseScannedJobCard(page, worker, check, makeCanvas = 
     await worker.setParameters({tessedit_pageseg_mode: '7', tessedit_char_whitelist: ''});
     const {data} = await worker.recognize(title, {}, {text: true});
     check();
-    summary = /\b(VSTP|STP|LTP) +W[O0Q]+ *([1-9]\d{1,3}) +((?:SUN|SO|SX|(?:TH|[MTWFS])+(?:O|X)))\b/i.exec(data.text);
+    summary = /\b(VSTP|STP|LTP) +W[O0Q]+ *([1-9]\d{0,3}) +((?:SUN|SO|SX|(?:TH|[MTWFS])+(?:O|X)))\b/i.exec(data.text);
   } finally { title.width = 1; title.height = 1; }
   if (!summary) return null;
   const source = await renderCardRegion(page, [.045, .055, .205, .192], makeCanvas);
@@ -1653,7 +1681,8 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
       return result;
     } finally { canvas.width = 1; canvas.height = 1; }
   }
-  const work = async () => {
+  const ensureWorker = async () => {
+    if (session.worker) return session.worker;
     report('Loading scanner… The first scan downloads its reading tools.', -1);
     const Tesseract = await loadTesseract(base);
     check();
@@ -1676,7 +1705,11 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
     if (session.cancelled) { await worker.terminate(); check(); }
     await worker.setParameters({tessedit_pageseg_mode: '3', preserve_interword_spaces: '1'});
     check();
+    return worker;
+  };
+  const work = async () => {
     if (!isPdf) {
+      const worker = await ensureWorker();
       const image = await imageCanvas(bytes, name);
       if (retryUpsideDown) {
         const raw = document.createElement('canvas');
@@ -1795,12 +1828,15 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
       const page = await pdf.getPage(i);
       const {items} = await page.getTextContent();
       const text = items.map(item => item.str ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('');
-      const header = readJobCardHeader(text);
+      const header = readJobCardHeader(text) ??
+        readJobCardHeader(text, positionedJobCardSummary(items, page.getViewport({scale: 1})));
       if (header) {
+        jobCardPack = true;
         pages.push({fullText: header, lines: [], confidence: null});
         page.cleanup();
         continue;
       }
+      const worker = await ensureWorker();
       if (i === 1 || jobCardPack) {
         session.page = i;
         session.total = pdf.numPages;

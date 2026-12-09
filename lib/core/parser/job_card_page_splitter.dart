@@ -2,7 +2,7 @@ class JobCardPageSplitter {
   const JobCardPageSplitter();
 
   static final RegExp _turnCodePattern = RegExp(
-    r'\b(?:(?:VSTP|STP|LTP)[ \t]+)?W[O0Q]\s*[-:]?\s*(\d{2,4})\b',
+    r'\b(?:(?:VSTP|STP|LTP)[ \t]+)?W[O0Q]\s*[-:]?\s*(\d{1,4})\b',
     caseSensitive: false,
   );
 
@@ -26,10 +26,16 @@ class JobCardPageSplitter {
       return <String>[page];
     }
 
+    // Printed LTP/STP/VSTP headings identify actual cards; WO references
+    // in relief/conductor instructions are not new cards.
+    final explicitHeadings = turnMatches.where((match) =>
+        RegExp(r'^(?:VSTP|STP|LTP)\b', caseSensitive: false)
+            .hasMatch(match.group(0)!)).toList();
+    final candidates = explicitHeadings.isNotEmpty ? explicitHeadings : turnMatches;
     final sections = <String>[];
     var sectionStart = 0;
-    var previousTurn = turnMatches.first.group(1);
-    for (final match in turnMatches.skip(1)) {
+    var previousTurn = candidates.first.group(1);
+    for (final match in candidates.skip(1)) {
       final turn = match.group(1);
       final lineStart = page.lastIndexOf('\n', match.start - 1) + 1;
       final startsLine = page.substring(lineStart, match.start).trim().isEmpty;

@@ -355,3 +355,17 @@ test('fixed turn recovery ignores synthetic clock combinations but not actual co
     baseRosterRecovery:JSON.stringify({accepted:refs,unresolved:[{index:0,day:1,attempts:local,readings:[]}]})};
   assert.match(recoverBaseRosterPages([page])[0].fullText,/13:59 23:10 09:11 211/);
 });
+
+
+test('original Sunday PDF headers use embedded text, including single-digit turns', async () => {
+  const {readJobCardHeader} = await import('../web/roster_scanner.mjs');
+  const rows = [["1","07:19","15:53","08:34"],["2","07:44","13:38","05:54"],["3","07:53","17:38","09:45"],["4","08:43","17:14","08:31"],["5","08:27","15:14","06:47"],["6","13:59","22:53","08:54"],["7","15:35","00:13","08:38"],["8","15:40","00:27","08:47"],["9","17:40","00:54","07:14"],["10","17:59","23:40","05:41"],["9001","07:19","16:04","08:45"],["9002","08:00","16:45","08:45"],["9003","09:00","17:45","08:45"],["9004","14:00","22:45","08:45"],["9005","15:00","23:45","08:45"],["9006","16:09","00:54","08:45"]];
+  for (const [turn,on,off,hours] of rows) {
+    const raw = `Created 07/12/26 1158 - Please return to DTCM LTP WO${turn} SUN\nLTP WO${turn}\nDVR\nOn\n${on}\nOff\n${off}\nHrs\n${hours}\nDays SUN\nFrom 13/12/26\nTo\n09/05/27\nBTP West Mids\nWO103 CONDUCTOR`;
+    const result = readJobCardHeader(raw);
+    assert.ok(result, 'turn ' + turn);
+    assert.ok(result.startsWith(`LTP WO${turn} SUN\nDays SUN\nFrom 13/12/26 To 09/05/27\nOn ${on}\nOff ${off}\nHrs ${hours}`));
+    assert.ok(result.endsWith(raw));
+    assert.equal(readJobCardHeader(raw.replace('09/05/27','')), null);
+  }
+});
