@@ -173,6 +173,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   Future<void> _updateRecordedDuty(TimesheetAttendanceRow row) async {
     if (!_canUpdate(row) || !_updatingDates.add(row.date)) return;
     setState(() {});
+    var persisted = false;
     try {
       Map<String, Duty> base = {};
       Map<String, Duty> allocated = {};
@@ -203,6 +204,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         _notice('The duty type needs manual review before updating.');
         return;
       }
+      persisted = true;
       final verified = await DutyResolver().getResolvedDutiesForRange(
         date, date, onRosterVersions: (b, a) { base = b; allocated = a; });
       final saved = verified[row.date];
@@ -219,9 +221,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           (row.type == 'RW' || ((confirmedBooking?.on ?? booked?.bookOn) == row.plannedOn &&
             (confirmedBooking?.off ?? booked?.bookOff) == row.plannedOff && pay.overtime == timesheetExtraMinutes(row)));
       setState(() {
-        _scanDuties[row.date] = saved;
-        _scanBase.remove(row.date);
-        _scanAllocated.remove(row.date);
+        _scanDuties = {..._scanDuties, row.date: saved};
+        _scanBase = Map<String, Duty>.of(_scanBase)..remove(row.date);
+        _scanAllocated = Map<String, Duty>.of(_scanAllocated)..remove(row.date);
         if (base[row.date] != null) _scanBase[row.date] = base[row.date]!;
         if (allocated[row.date] != null) _scanAllocated[row.date] = allocated[row.date]!;
         _updatedRows.add(_rowId(row));
@@ -234,7 +236,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       });
       _notice(matches ? 'Roster Buddy updated.' : 'Worked times updated. Review remaining differences.');
     } catch (_) {
-      _notice('Could not update or verify this duty. Recheck before retrying.');
+      _notice(persisted
+          ? 'Correction saved, but the screen could not refresh. Recheck the timesheet.'
+          : 'Could not save this correction. Recheck before retrying.');
     } finally {
       if (mounted) setState(() => _updatingDates.remove(row.date));
     }
@@ -616,9 +620,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         _checkedScan = true;
         _payrollRows = rows;
         _payrollStatuses = statuses;
-        _scanBase = base;
-        _scanAllocated = allocated;
-        _scanDuties = duties;
+        // DutyResolver returns immutable snapshots; the review screen owns mutable copies.
+        _scanBase = Map<String, Duty>.of(base);
+        _scanAllocated = Map<String, Duty>.of(allocated);
+        _scanDuties = Map<String, Duty>.of(duties);
         _rosterChecked = rosterChecked;
         _unreadAttendanceDates = unreadAttendanceDates;
         _readPlanned = {for (final item in plannedReadings.entries)
