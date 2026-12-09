@@ -160,7 +160,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   bool _canUpdate(TimesheetAttendanceRow row) {
     final duty = _scanDuties[row.date];
     if (!_rosterChecked ||
-        (!_discrepancies.contains(_rowId(row)) && row.type != 'O?') ||
+        (!_discrepancies.contains(_rowId(row)) &&
+            !(row.type == 'O?' && _payrollStatuses[_rowId(row)] == 'Overtime code unclear — check original')) ||
         _payrollRows.where((other) => other.date == row.date).length != 1 ||
         duty == null || _updatedRows.contains(_rowId(row)) ||
         duty.date.weekday == DateTime.sunday ||
@@ -558,12 +559,19 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               statuses[id] = 'Conflicting scan readings — check original';
               continue;
             }
-            if (row.type == 'O?') {
-              statuses[id] = 'Overtime code unclear — check original';
-              continue;
-            }
             final booking = allocated[row.date] ?? base[row.date];
             final duty = duties[row.date];
+            if (row.type == 'O?') {
+              final confirmedBooking = confirmedPayrollBooking(duty);
+              if (confirmedBooking?.on == row.plannedOn &&
+                  confirmedBooking?.off == row.plannedOff &&
+                  duty?.bookOn == row.workedOn && duty?.bookOff == row.workedOff) {
+                statuses[id] = 'Previously checked against original — matches confirmed payroll';
+              } else {
+                statuses[id] = 'Overtime code unclear — check original';
+              }
+              continue;
+            }
             final differences = <String>[];
             if (duty == null) {
               differences.add('No Roster Buddy entry');
