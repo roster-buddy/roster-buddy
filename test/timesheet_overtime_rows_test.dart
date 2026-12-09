@@ -14,6 +14,20 @@ Wednesday 09/12/26 08:00 16:00 08.00
     ));
   });
 
+  test('reads overtime and rest-day work independently and handles midnight', () {
+    final rows = timesheetAttendanceRows('''
+Monday 01/02/27 15:11 23:56 08.75 O 15:11 01:00 09.82
+Tuesday 02/02/27 00:00 00:00 00.00 RW 05:04 13:54 08.83
+Wednesday 03/02/27 08:00 16:00 08.00 08:00 16:30 08.50 O 08:00 17:00 09.00
+Thursday 04/02/27 08:00 16:00 08.00 AL
+''').toList();
+    expect(rows.length, 3);
+    expect(timesheetExtraMinutes(rows.first), 64);
+    expect(rows[1].type, 'RW');
+    expect(timesheetDuration(rows[1].workedOn, rows[1].workedOff), 530);
+    expect(timesheetExtraMinutes(rows.last), 60);
+  });
+
   test('Tuesday follows the date, including when the date is Tuesday', () {
     expect(followingTuesday(DateTime(2026, 12, 7)), DateTime(2026, 12, 8));
     expect(followingTuesday(DateTime(2026, 12, 8)), DateTime(2026, 12, 15));

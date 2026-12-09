@@ -43,6 +43,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   late Future<List<_OvertimeEntry>> _entries = _load();
   bool _scanning = false;
   String? _scanSummary;
+  bool _checkedScan = false;
+  List<TimesheetAttendanceRow> _payrollRows = [];
+  Map<String, String> _payrollStatuses = {};
 
   @override
   void initState() {
@@ -60,6 +63,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     setState(() {
       _scanning = true;
       _scanSummary = null;
+      _checkedScan = false;
+      _payrollRows = [];
+      _payrollStatuses = {};
       if (reload) _entries = _load();
     });
     try {
@@ -237,25 +243,79 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   Future<void> _confirmPages(List<SmartScanResult> pages,
       List<_OvertimeEntry> pending) async {
-      final rows = {
+      final rows = <TimesheetAttendanceRow>{
+        for (final page in pages) ...timesheetAttendanceRows(page.fullText),
         for (final page in pages)
-          ...timesheetOvertimeRows(page.fullText),
+          ...timesheetAttendanceRows(SmartScanPageTextReconstructor.reconstruct(page)),
+        for (final page in pages) ...timesheetAttendanceRows(page.alternateText),
         for (final page in pages)
-          ...timesheetOvertimeRows(SmartScanPageTextReconstructor.reconstruct(page)),
-      };
+          for (final reading in page.additionalReadings)
+            ...timesheetAttendanceRows(reading),
+      }.toList()..sort((a, b) => b.date.compareTo(a.date));
+      final overtime = rows.where((row) => row.type == 'O').toList();
+      final restDays = rows.where((row) => row.type == 'RW').toList();
+      final statuses = <String, String>{};
       var matched = 0;
       for (final entry in pending) {
         if (!mounted) return;
-        final candidates = rows.where((row) => row.date == payDateKey(entry.duty.date)).toList();
+        final date = payDateKey(entry.duty.date);
+        final candidates = overtime.where((row) => row.date == date).toList();
         if ((entry.amendedMinutes == null || entry.amendedMinutes == entry.minutes) &&
             candidates.length == 1 && candidates.single.plannedOn == entry.booking.bookOn &&
             candidates.single.plannedOff == entry.booking.bookOff &&
             candidates.single.workedOn == entry.duty.bookOn &&
             candidates.single.workedOff == entry.duty.bookOff &&
-            await _save(entry, 'confirmed')) matched++;
+            await _save(entry, 'confirmed')) {
+          matched++;
+          statuses[date] = 'Confirmed against recorded overtime';
+        }
       }
-      final summary = '$matched overtime ${matched == 1 ? 'entry' : 'entries'} confirmed. Unmatched entries stay pending.';
-      if (mounted) setState(() => _scanSummary = summary);
+      final dates = rows.map((row) => row.date).toList()..sort();
+      if (dates.isNotEmpty) {
+        try {
+          Map<String, Duty> allocated = {};
+          final duties = await DutyResolver().getResolvedDutiesForRange(
+            DateTime.parse(dates.first), DateTime.parse(dates.last),
+            onRosterVersions: (_, allocations) => allocated = allocations,
+          );
+          for (final row in overtime) {
+            if (overtime.where((other) => other.date == row.date).length > 1) {
+              statuses[row.date] = 'Conflicting scan readings — review original';
+              continue;
+            }
+            if (statuses.containsKey(row.date)) continue;
+            final booking = allocated[row.date];
+            final duty = duties[row.date];
+            final saved = await _prefs.getStringList(
+              'pay.${widget.userId}.timesheet-confirmed.${row.date}.review');
+            final signature = '${row.workedOn}|${row.workedOff}|${row.plannedOn}|${row.plannedOff}|${timesheetExtraMinutes(row)}';
+            if (saved != null && saved.length == 4 && saved[0] == signature &&
+                (saved[1] == 'confirmed' || saved[1] == 'denied')) {
+              statuses[row.date] = saved[1] == 'confirmed'
+                  ? 'Previously confirmed' : 'Previously denied — review if needed';
+            } else if (booking?.bookOn == row.plannedOn &&
+                booking?.bookOff == row.plannedOff) {
+              statuses[row.date] = duty?.bookOn == row.workedOn &&
+                  duty?.bookOff == row.workedOff
+                  ? 'Roster and worked times match — review payroll entry'
+                  : 'Booked times match — check recorded worked times';
+            } else {
+              statuses[row.date] = 'Check roster booking and worked times';
+            }
+          }
+        } catch (_) {
+          // Keep parsed payroll evidence available even when roster lookup fails.
+        }
+      }
+      final summary = rows.isEmpty
+          ? 'No overtime or rest-day working rows could be read. Check the original or upload a clearer scan; this does not mean there is no overtime.'
+          : '${overtime.length} overtime and ${restDays.length} rest-day working rows found. $matched overtime confirmed automatically. Other entries need review.';
+      if (mounted) setState(() {
+        _scanSummary = summary;
+        _checkedScan = true;
+        _payrollRows = rows;
+        _payrollStatuses = statuses;
+      });
       _notice(summary);
   }
 
@@ -308,8 +368,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             const LinearProgressIndicator()
           else if (snapshot.hasError)
             const ListTile(title: Text('Could not load overtime. Pull down to retry.'))
-          else if (pending.isEmpty)
-            const ListTile(title: Text('No overtime to confirm.'))
+          else if (pending.isEmpty && !_checkedScan)
+            const ListTile(title: Text('No locally recorded overtime awaiting confirmation.'))
           else
             for (final entry in pending)
               Card(
@@ -321,6 +381,21 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                   trailing: const Icon(Icons.chevron_right),
                 ),
               ),
+          if (_payrollRows.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('Payroll timesheet entries',
+                style: Theme.of(context).textTheme.titleMedium),
+            const Text('Payroll evidence is shown separately from your recorded pay estimate.'),
+            for (final row in _payrollRows)
+              Card(child: ListTile(
+                title: Text('${displayDate(DateTime.parse(row.date))} · '
+                    '${row.type == 'RW' ? 'Rest-day working' : '${timesheetExtraMinutes(row)} min overtime'}'),
+                subtitle: Text(row.type == 'RW'
+                    ? 'Worked ${row.workedOn}–${row.workedOff} · check RDW against pay calculator'
+                    : 'Booked ${row.plannedOn}–${row.plannedOff} · Worked ${row.workedOn}–${row.workedOff}\\n'
+                      '${_payrollStatuses[row.date] ?? 'Review against recorded duty'}'),
+              )),
+          ],
           const SizedBox(height: 16),
         ],
       );
