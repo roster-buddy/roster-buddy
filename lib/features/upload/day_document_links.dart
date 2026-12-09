@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'document_opener.dart';
+import '../../core/widgets/day_details_panel.dart';
 import '../../core/services/duty_resolver.dart';
 
 class DayDocumentLinks extends StatefulWidget {
-  const DayDocumentLinks({required this.date, this.loadDocuments, this.loadActiveBaseDocument, this.openDocument, this.compact = false, super.key});
+  const DayDocumentLinks({required this.date, this.loadDocuments, this.loadActiveBaseDocument, this.openDocument, this.compact = false, this.tile = false, super.key});
   final DateTime date;
   final bool compact;
+  final bool tile;
   final Future<List<Map<String, dynamic>>> Function(DateTime)? loadDocuments;
   final Future<String?> Function(DateTime)? loadActiveBaseDocument;
   final Future<void> Function(Map<String, dynamic>)? openDocument;
@@ -84,6 +86,33 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
   Widget build(BuildContext context) => FutureBuilder<List<Map<String, dynamic>>>(
     future: _documents,
     builder: (context, snapshot) {
+      if (widget.tile) {
+        final loading = snapshot.connectionState != ConnectionState.done;
+        final rows = snapshot.data ?? [];
+        return DayActionTile(icon: Icons.description_outlined,
+          label: loading ? 'Documents…' : snapshot.hasError ? 'Retry documents' : 'Documents (${rows.length})',
+          onTap: loading ? null : snapshot.hasError
+              ? () => setState(() => _documents = _load())
+              : () => showModalBottomSheet<void>(context: context,
+                  isScrollControlled: true, showDragHandle: true,
+                  builder: (sheetContext) => SafeArea(child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .7),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text('Documents (${rows.length})', style: Theme.of(sheetContext).textTheme.titleLarge),
+                        if (rows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No documents available')),
+                        for (final row in rows) ListTile(
+                          title: Text(_label(row['detected_type'])),
+                          subtitle: Text(row['original_filename']?.toString() ?? 'Uploaded document'),
+                          trailing: const Icon(Icons.open_in_new),
+                          onTap: () => _open(row),
+                        ),
+                      ]),
+                    ),
+                  )),
+                ));
+      }
       if (snapshot.connectionState != ConnectionState.done) {
         return const Padding(padding: EdgeInsets.symmetric(vertical: 8),
           child: LinearProgressIndicator());

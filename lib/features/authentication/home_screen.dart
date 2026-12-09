@@ -350,6 +350,25 @@ String _openJobCardLabel(JobCardMatch match) {
       : 'Open ${plan.toUpperCase()} Job Card';
 }
 
+Widget _inlineJobCard(Future<JobCardMatch?> future, JobCardService service) =>
+    FutureBuilder<JobCardMatch?>(
+      future: future,
+      builder: (context, snapshot) {
+        final match = snapshot.data;
+        return FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF1769AA), foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            minimumSize: const Size(0, 44),
+            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+          onPressed: match == null ? null : () => openJobCardViewer(context, service, match),
+          child: Text(snapshot.connectionState == ConnectionState.waiting
+              ? 'Checking Job Card…' : match == null ? 'Job Card not available' : _openJobCardLabel(match),
+            textAlign: TextAlign.center),
+        );
+      },
+    );
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     this.showDepotDocuments = false,
@@ -3725,10 +3744,13 @@ class _DashboardPageState extends State<_DashboardPage> {
       builder: (BuildContext sheetContext) {
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
+            jobCardButton: duty?.dutyType.countsAsWorking == true &&
+                (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)
+              ? _inlineJobCard(_findDashboardJobCard(duty!), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); }),
           children: [
                 PersonalDayNoteSection(
-                  date: date,
+                  date: date, compact: true,
                   onNotePresenceChanged: (hasNote) {
                     final key = _dashboardDateKey(date);
                     setState(() {
@@ -3744,7 +3766,26 @@ class _DashboardPageState extends State<_DashboardPage> {
                     _loadDashboardDuties();
                   },
                 ),
-                DayDocumentLinks(date: date, compact: true),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (duty != null || isGrantedAnnualLeave) Expanded(child: _DutyHistorySection(
+                    future: DutyHistoryService().load(date, _dutyResolver.getDutiesForDate(date)),
+                    onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); },
+                  )),
+                  if (duty != null || isGrantedAnnualLeave) const SizedBox(width: 6),
+                  Expanded(child: DayDocumentLinks(date: date, tile: true)),
+                  if (duty?.dutyType.countsAsWorking == true &&
+                      (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)) ...[
+                    const SizedBox(width: 6),
+                    Expanded(child: DayActionTile(icon: Icons.flight_takeoff,
+                      label: 'Request annual leave', destructive: true,
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        Future<void>.delayed(const Duration(milliseconds: 150), () {
+                          if (mounted) widget.onCalendarAction(date, _CalendarDayAction.requestAnnualLeave);
+                        });
+                      })),
+                  ],
+                ]),
                 if (duty == null && !isGrantedAnnualLeave) ...[
                   const SizedBox(height: 12),
                   _PinnedDayAction(
@@ -3763,97 +3804,6 @@ class _DashboardPageState extends State<_DashboardPage> {
                       ),
                     ),
                   ),
-                ],
-                if (duty != null || isGrantedAnnualLeave) ...[
-                  _DutyHistorySection(
-                    future: DutyHistoryService().load(date, _dutyResolver.getDutiesForDate(date)),
-                    onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); },
-                  ),
-                ],
-                const SizedBox(height: 22),
-                if (duty?.dutyType.countsAsWorking == true &&
-                    (leaveRequest == null ||
-                        leaveRequest.status ==
-                            AnnualLeaveRequestStatus.cancelled)) ...[
-                  FutureBuilder<JobCardMatch?>(
-                    future: _findDashboardJobCard(duty!),
-                    builder:
-                        (
-                          BuildContext context,
-                          AsyncSnapshot<JobCardMatch?> snapshot,
-                        ) {
-                          if (snapshot.connectionState ==
-                              ConnectionState.waiting) {
-                            return SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: null,
-                                icon: SizedBox(
-                                  width: 17,
-                                  height: 17,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                                label: Text('Checking Job Card…'),
-                              ),
-                            );
-                          }
-
-                          final JobCardMatch? match = snapshot.data;
-
-                          if (match == null) {
-                            return SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: null,
-                                icon: Icon(Icons.description_outlined),
-                                label: Text('Job Card not available'),
-                              ),
-                            );
-                          }
-
-                          return SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: () => openJobCardViewer(
-                                sheetContext,
-                                _jobCardService,
-                                match,
-                              ),
-                              icon: const Icon(Icons.description_outlined),
-                              label: Text(_openJobCardLabel(match)),
-                            ),
-                          );
-                        },
-                  ),
-                  const SizedBox(height: 12),
-                  _PinnedDayAction(child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(sheetContext).pop();
-
-                        Future<void>.delayed(
-                          const Duration(milliseconds: 150),
-                          () {
-                            if (!mounted) {
-                              return;
-                            }
-
-                            widget.onCalendarAction(
-                              date,
-                              _CalendarDayAction.requestAnnualLeave,
-                            );
-                          },
-                        );
-                      },
-                      icon: const Icon(Icons.flight_takeoff),
-                      label: Text('Request annual leave'),
-                      style: FilledButton.styleFrom(backgroundColor: leaveRed),
-                    ),
-                  )),
-                  const SizedBox(height: 12),
                 ],
                 if (leaveRequest != null &&
                     (leaveRequest.status ==
@@ -5309,7 +5259,6 @@ class _DutyHistorySection extends StatefulWidget {
   State<_DutyHistorySection> createState() => _DutyHistorySectionState();
 }
 class _DutyHistorySectionState extends State<_DutyHistorySection> {
-  bool _expanded = false;
   Future<void> _showTurnHistory(BuildContext context, List<Duty> duties, {Duty? selectedEntry}) async {
     final selected = selectedEntry ?? await showModalBottomSheet<Duty>(
       context: context,
@@ -5323,14 +5272,14 @@ class _DutyHistorySectionState extends State<_DutyHistorySection> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.history, size: 22, color: Color(0xFF102A43)),
+                    Icon(Icons.history, size: 22, color: Theme.of(sheetContext).colorScheme.primary),
                     SizedBox(width: 8),
                     Text(
                       'Roster history',
                       style: TextStyle(
-                        color: Color(0xFF102A43),
+                        color: Theme.of(sheetContext).colorScheme.onSurface,
                         fontSize: 22,
                         fontWeight: FontWeight.w900,
                       ),
@@ -5338,9 +5287,9 @@ class _DutyHistorySectionState extends State<_DutyHistorySection> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Current entry first. Tap an older entry to revert.',
-                  style: TextStyle(color: Color(0xFF52667A)),
+                  style: TextStyle(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 16),
                 for (int index = 0; index < duties.length; index++) ...[
@@ -5405,68 +5354,23 @@ class _DutyHistorySectionState extends State<_DutyHistorySection> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<List<Duty>>(
-      future: widget.future,
-      builder: (BuildContext context, AsyncSnapshot<List<Duty>> snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Row(
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              SizedBox(width: 10),
-              Text('Loading latest roster entry…'),
-            ],
-          );
-        }
-
-        if (snapshot.hasError) {
-          return const Text(
-            'Roster information could not be loaded.',
-            style: TextStyle(color: Color(0xFF52667A)),
-          );
-        }
-
-        final List<Duty> duties = List<Duty>.of(
-          snapshot.data ?? const <Duty>[],
-        );
-
-        if (duties.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-        return Column(children: [
-          ListTile(contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.history),
-            title: const Text('Roster history'),
-            trailing: Icon(_expanded ? Icons.expand_less : Icons.chevron_right),
-            onTap: () => setState(() => _expanded = !_expanded)),
-          if (_expanded) for (var index = 0; index < duties.length; index++)
-            InkWell(
-              onTap: index == 0 ? null : () async {
-                final confirmed = await showRosterDecisionSheet<bool>(
-                  context: context,
-                  builder: (dialogContext) => RosterDecisionSheet(
-                    title: const Text('Revert to this entry?'),
-                    content: _DutyHistoryEntry(duty: duties[index], isCurrent: false),
-                    actions: [
-                      CupertinoDialogAction(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Back')),
-                      CupertinoDialogAction(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Revert')),
-                    ]));
-                if (confirmed == true && context.mounted) {
-                  await _showTurnHistory(context, duties, selectedEntry: duties[index]);
-                }
-              },
-              child: Padding(padding: const EdgeInsets.only(bottom: 8),
-                child: _DutyHistoryEntry(duty: duties[index], isCurrent: index == 0))),
-          const Divider(height: 1),
-        ]);
-      },
-    );
-  }
+  Widget build(BuildContext context) => FutureBuilder<List<Duty>>(
+    future: widget.future,
+    builder: (context, snapshot) {
+      final duties = snapshot.data ?? const <Duty>[];
+      final loading = snapshot.connectionState == ConnectionState.waiting;
+      return DayActionTile(icon: Icons.history,
+        label: loading ? 'Roster history…' : 'Roster history',
+        onTap: loading ? null : () {
+          if (duties.isEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+              snapshot.hasError ? 'Roster history could not be loaded.' : 'No roster history available.')));
+          } else {
+            _showTurnHistory(context, duties);
+          }
+        });
+    },
+  );
 }
 
 class _DutyHistoryEntry extends StatelessWidget {
@@ -8228,10 +8132,12 @@ class _CalendarPageState extends State<_CalendarPage> {
       builder: (BuildContext sheetContext) {
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
+            jobCardButton: duty?.dutyType == DutyType.working && !isGrantedAnnualLeave
+              ? _inlineJobCard(_findCalendarJobCard(duty!), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadMonth(); }),
           children: [
                 PersonalDayNoteSection(
-                  date: date,
+                  date: date, compact: true,
                   onNotePresenceChanged: (hasNote) {
                     final key = _dateKey(date);
                     setState(() {
@@ -8244,7 +8150,26 @@ class _CalendarPageState extends State<_CalendarPage> {
                   },
                   onChanged: _loadMonth,
                 ),
-                DayDocumentLinks(date: date, compact: true),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (duty != null || isGrantedAnnualLeave) Expanded(child: _DutyHistorySection(
+                    future: DutyHistoryService().load(date, _dutyResolver.getDutiesForDate(date)),
+                    onChanged: () { widget.onRosterChanged(); _loadMonth(); },
+                  )),
+                  if (duty != null || isGrantedAnnualLeave) const SizedBox(width: 6),
+                  Expanded(child: DayDocumentLinks(date: date, tile: true)),
+                  if (duty?.dutyType == DutyType.working && !isGrantedAnnualLeave &&
+                      !_advanceLeaveDateKeys.contains(_dateKey(date)) &&
+                      (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)) ...[
+                    const SizedBox(width: 6),
+                    Expanded(child: DayActionTile(icon: Icons.flight_takeoff,
+                      label: 'Request annual leave', destructive: true,
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        _handleDayAction(date: date, duty: duty,
+                          action: _CalendarDayAction.requestAnnualLeave);
+                      })),
+                  ],
+                ]),
                 if (duty == null && !isGrantedAnnualLeave) ...[
                   const SizedBox(height: 12),
                   _PinnedDayAction(
@@ -8267,11 +8192,6 @@ class _CalendarPageState extends State<_CalendarPage> {
                   ),
                 ],
                 if (duty != null || isGrantedAnnualLeave) ...[
-                  _DutyHistorySection(
-                    future: DutyHistoryService().load(date, _dutyResolver.getDutiesForDate(date)),
-                    onChanged: () { widget.onRosterChanged(); _loadMonth(); },
-                  ),
-                  const SizedBox(height: 22),
                   if (_advanceLeaveDateKeys.contains(
                     _dateKey(date),
                   )) ...[
@@ -8322,89 +8242,6 @@ class _CalendarPageState extends State<_CalendarPage> {
                     _buildAnnualLeaveRequestStatus(
                       _leaveRequestsByDate[_dateKey(date)]!,
                     ),
-                  ],
-                  const SizedBox(height: 22),
-                  if (duty != null && duty.dutyType == DutyType.working) ...[
-                    FutureBuilder<JobCardMatch?>(
-                      future: _findCalendarJobCard(duty),
-                      builder:
-                          (
-                            BuildContext context,
-                            AsyncSnapshot<JobCardMatch?> snapshot,
-                          ) {
-                            if (snapshot.connectionState ==
-                                ConnectionState.waiting) {
-                              return SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton.icon(
-                                  onPressed: null,
-                                  icon: const SizedBox(
-                                    width: 17,
-                                    height: 17,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
-                                  label: const Text('Checking Job Card…'),
-                                ),
-                              );
-                            }
-
-                            final JobCardMatch? match = snapshot.data;
-
-                            if (match == null) {
-                              return SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton.icon(
-                                  onPressed: null,
-                                  icon: const Icon(Icons.description_outlined),
-                                  label: const Text('Job Card not available'),
-                                ),
-                              );
-                            }
-
-                            return SizedBox(
-                              width: double.infinity,
-                              child: FilledButton.icon(
-                                onPressed: () => openJobCardViewer(
-                                sheetContext,
-                                _jobCardService,
-                                match,
-                              ),
-                                icon: const Icon(Icons.description_outlined),
-                                label: Text(_openJobCardLabel(match)),
-                              ),
-                            );
-                          },
-                    ),
-                    const SizedBox(height: 12),
-                    if (!_advanceLeaveDateKeys.contains(
-                          _dateKey(date),
-                        ) &&
-                        (_leaveRequestsByDate[_dateKey(date)] == null ||
-                            _leaveRequestsByDate[_dateKey(date)]!.status ==
-                                AnnualLeaveRequestStatus.cancelled)) ...[
-                      _PinnedDayAction(child: SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-
-                            _handleDayAction(
-                              date: date,
-                              duty: duty,
-                              action: _CalendarDayAction.requestAnnualLeave,
-                            );
-                          },
-                          icon: const Icon(Icons.flight_takeoff),
-                          label: const Text('Request annual leave'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: leaveRed,
-                          ),
-                        ),
-                      )),
-                      const SizedBox(height: 10),
-                    ],
                   ],
                   if (duty != null && duty.dutyType == DutyType.restDay) ...[
                     if (_pendingRdwDates.contains(_dateKey(date))) ...[
@@ -11704,7 +11541,8 @@ class _PinnedDayPanel extends StatelessWidget {
 class DayShiftSummary extends StatefulWidget {
   const DayShiftSummary({super.key, required this.date, required this.duty,
     required this.annualLeave, required this.onChanged,
-    this.loadRosteredShift, this.openRosteredJobCard});
+    this.loadRosteredShift, this.openRosteredJobCard, this.jobCardButton});
+  final Widget? jobCardButton;
   final Future<Duty?> Function(DateTime)? loadRosteredShift;
   final Future<void> Function(Duty)? openRosteredJobCard;
   final DateTime date;
@@ -11924,21 +11762,15 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
           enabledBorder: _editing ? const UnderlineInputBorder() : InputBorder.none,
           focusedBorder: _editing ? const UnderlineInputBorder() : InputBorder.none,
         ),
-        style: TextStyle(fontSize: _editing ? 30 : 34, fontWeight: FontWeight.w900, color: shiftText),
+        style: TextStyle(fontSize: _editing ? 28 : 32, fontWeight: FontWeight.w900, color: shiftText),
       ),
-      Text(nextDay ? '+1 day' : '', style: const TextStyle(color: Color(0xFF52667A))),
+      if (nextDay) Text('+1 day', style: TextStyle(color: shiftText, fontSize: 12)),
     ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!_editing) Text('${weekdays[date.weekday-1]} ${date.day} ${months[date.month-1]} ${date.year}',
         style: TextStyle(color: navy, fontSize: 20, fontWeight: FontWeight.w900)),
       if (!_editing) const SizedBox(height: 8),
-      if (timed) ...[
-        Row(children: [
-          Expanded(child: Text(type, style: TextStyle(color: colour, fontWeight: FontWeight.w800))),
-          if (!annualLeave && duty != null) _RosterSourceBadge(source: duty!.source),
-        ]),
-        const SizedBox(height: 10),
-      ] else ...[
+      if (!timed) ...[
         Container(
           key: const ValueKey('day-status-card'),
           padding: const EdgeInsets.all(16),
@@ -12059,18 +11891,27 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       // Keep Save in the fields' tap region: dismissing focus on pointer-down
       // can move the sheet before the button receives pointer-up on iOS web.
       if (timed) TextFieldTapRegion(child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(color: isDark ? colour : colour.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16)),
         child: Column(children: [
+          Row(children: [
+            Expanded(child: Text(type, style: TextStyle(color: shiftText, fontWeight: FontWeight.w800))),
+            if (!annualLeave && duty != null) _RosterSourceBadge(source: duty!.source),
+          ]),
+          const SizedBox(height: 4),
           Row(children: [clock('Start', on, false),
-            Container(width: 1, height: 65, color: colour.withValues(alpha: 0.2)),
+            Container(key: const ValueKey('shift-centre-divider'), width: 1, height: 52, color: shiftText.withValues(alpha: .35)),
             clock('Finish', off, overnight)]),
-          const Divider(),
+          Divider(height: 9, color: shiftText.withValues(alpha: .35)),
           Row(children: [
             Expanded(child: Text(duty?.displayTurnLabel ?? '',
               textAlign: TextAlign.center, style: TextStyle(color: shiftText, fontWeight: FontWeight.w800))),
-            Expanded(child: canEditShiftTimes(date, on, off, DateTime.now()) && duty?.dutyType.countsAsWorking == true
-              ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Container(key: const ValueKey('action-centre-divider'), width: 1, height: 28, color: shiftText.withValues(alpha: .35)),
+            Expanded(child: Padding(padding: const EdgeInsets.only(left: 5),
+              child: _editing ? const SizedBox.shrink() : widget.jobCardButton ?? const SizedBox.shrink())),
+          ]),
+          if (canEditShiftTimes(date, on, off, DateTime.now()) && duty?.dutyType.countsAsWorking == true)
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 if (_editing) IconButton(tooltip: 'Cancel time edit', onPressed: _saving ? null : () {
                   FocusScope.of(context).unfocus();
                   setState(() { _editing = false; _error = null; _start.text = _savedStart; _finish.text = _savedFinish; });
@@ -12078,9 +11919,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
                 Flexible(child: TextButton(onPressed: _saving ? null : _editing ? _save : _beginEdit,
                   child: Text(_saving ? 'Saving…' : _editing ? 'Save' : 'Edit times',
                     style: TextStyle(color: Theme.of(context).brightness == Brightness.dark ? Colors.black : null)))),
-              ])
-              : const SizedBox.shrink()),
-          ]),
+              ]),
           if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
 
         ]),

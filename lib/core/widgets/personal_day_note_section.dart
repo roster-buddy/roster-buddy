@@ -4,8 +4,9 @@ import '../services/personal_day_note_service.dart';
 import 'personal_note_editor.dart';
 
 class PersonalDayNoteSection extends StatefulWidget {
-  const PersonalDayNoteSection({required this.date, this.onChanged, this.onNotePresenceChanged, super.key});
+  const PersonalDayNoteSection({required this.date, this.onChanged, this.onNotePresenceChanged, this.compact = false, super.key});
   final DateTime date;
+  final bool compact;
   final VoidCallback? onChanged;
   final ValueChanged<bool>? onNotePresenceChanged;
   @override
@@ -117,6 +118,41 @@ class _PersonalDayNoteSectionState extends State<PersonalDayNoteSection> {
   @override
   Widget build(BuildContext context) {
     final Color red = Theme.of(context).colorScheme.error;
+    if (widget.compact) {
+      final colors = Theme.of(context).colorScheme;
+      return Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        color: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFF192A3B) : colors.surfaceContainerHighest,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: _loading ? null : _edit,
+          onLongPress: _note == null ? null : () async {
+            final remove = await showDialog<bool>(context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Remove note?'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+                  TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Remove')),
+                ],
+              ));
+            if (remove == true && mounted) await _delete();
+          },
+          child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
+            Icon(Icons.event_note_outlined, color: colors.primary, size: 26),
+            const SizedBox(width: 10),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Plans & notes', style: TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text(_loading ? 'Loading notes…' : _note ?? 'Add a private note',
+                maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: colors.onSurfaceVariant)),
+            ])),
+            Icon(Icons.chevron_right, color: colors.primary),
+          ])),
+        ),
+      );
+    }
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(

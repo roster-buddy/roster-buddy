@@ -30,7 +30,7 @@ class DayDetailsPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 2, 10, 2),
                   child: Row(children: [
                     const Expanded(child: Text('Day details',
                         style: TextStyle(fontWeight: FontWeight.w800))),
@@ -42,13 +42,13 @@ class DayDetailsPanel extends StatelessWidget {
                   ]),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: summary,
                 ),
                 const SizedBox(height: 8),
                 Expanded(child: SingleChildScrollView(
                   physics: const ClampingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: body,
@@ -58,7 +58,7 @@ class DayDetailsPanel extends StatelessWidget {
                 if (keyboard == 0) Container(
                   decoration: const BoxDecoration(border: Border(
                     top: BorderSide(color: Color(0xFFE0E5EA)))),
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -75,5 +75,39 @@ class DayDetailsPanel extends StatelessWidget {
         ),
       );
     });
+  }
+}
+
+class DayActionTile extends StatelessWidget {
+  const DayActionTile({super.key, required this.icon, required this.label,
+    this.onTap, this.destructive = false});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool destructive;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = destructive ? Colors.white : colors.onSurface;
+    return SizedBox(height: 88, child: Material(
+      color: destructive ? const Color(0xFFD34242) :
+        dark ? const Color(0xFF192A3B) : colors.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, color: destructive ? Colors.white : colors.primary, size: 25),
+            const SizedBox(height: 5),
+            Flexible(child: Text(label, textAlign: TextAlign.center,
+              maxLines: 3, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700))),
+          ]),
+        ),
+      ),
+    ));
   }
 }

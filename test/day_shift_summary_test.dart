@@ -153,4 +153,27 @@ void main() {
     expect(find.text('Make myself available'), findsOneWidget);
   });
 
+  testWidgets('job card and shift rows share the same centre divider', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final date = DateTime(2027, 1, 4);
+    var opened = 0;
+    await tester.pumpWidget(MaterialApp(theme: ThemeData.dark(), home: Scaffold(
+      body: DayShiftSummary(date: date, annualLeave: false,
+        duty: Duty(date: date, source: RosterSource.baseRoster,
+          dutyType: DutyType.working, turnNumber: '206', bookOn: '05:10', bookOff: '13:59'),
+        jobCardButton: FilledButton(onPressed: () { opened++; }, child: const Text('Open LTP Job Card')),
+        onChanged: () {},
+      ),
+    )));
+    final top = tester.getCenter(find.byKey(const ValueKey('shift-centre-divider')));
+    final bottom = tester.getCenter(find.byKey(const ValueKey('action-centre-divider')));
+    expect(top.dx, closeTo(bottom.dx, .01));
+    await tester.tap(find.text('Open LTP Job Card'));
+    expect(opened, 1);
+    expect(tester.takeException(), isNull);
+  });
+
 }
