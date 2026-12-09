@@ -3744,9 +3744,9 @@ class _DashboardPageState extends State<_DashboardPage> {
       builder: (BuildContext sheetContext) {
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
-            jobCardButton: duty?.dutyType.countsAsWorking == true &&
+            jobCardButton: duty != null && duty.dutyType.countsAsWorking &&
                 (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)
-              ? _inlineJobCard(_findDashboardJobCard(duty!), _jobCardService) : null,
+              ? _inlineJobCard(_findDashboardJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); }),
           children: [
                 PersonalDayNoteSection(
@@ -5259,8 +5259,8 @@ class _DutyHistorySection extends StatefulWidget {
   State<_DutyHistorySection> createState() => _DutyHistorySectionState();
 }
 class _DutyHistorySectionState extends State<_DutyHistorySection> {
-  Future<void> _showTurnHistory(BuildContext context, List<Duty> duties, {Duty? selectedEntry}) async {
-    final selected = selectedEntry ?? await showModalBottomSheet<Duty>(
+  Future<void> _showTurnHistory(BuildContext context, List<Duty> duties) async {
+    final selected = await showModalBottomSheet<Duty>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -8132,8 +8132,8 @@ class _CalendarPageState extends State<_CalendarPage> {
       builder: (BuildContext sheetContext) {
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
-            jobCardButton: duty?.dutyType == DutyType.working && !isGrantedAnnualLeave
-              ? _inlineJobCard(_findCalendarJobCard(duty!), _jobCardService) : null,
+            jobCardButton: duty != null && duty.dutyType == DutyType.working && !isGrantedAnnualLeave
+              ? _inlineJobCard(_findCalendarJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadMonth(); }),
           children: [
                 PersonalDayNoteSection(
@@ -11907,7 +11907,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
             Expanded(child: Text(duty?.displayTurnLabel ?? '',
               textAlign: TextAlign.center, style: TextStyle(color: shiftText, fontWeight: FontWeight.w800))),
             Container(key: const ValueKey('action-centre-divider'), width: 1, height: 28, color: shiftText.withValues(alpha: .35)),
-            Expanded(child: Padding(padding: const EdgeInsets.only(left: 5),
+            Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 5),
               child: _editing ? const SizedBox.shrink() : widget.jobCardButton ?? const SizedBox.shrink())),
           ]),
           if (canEditShiftTimes(date, on, off, DateTime.now()) && duty?.dutyType.countsAsWorking == true)
