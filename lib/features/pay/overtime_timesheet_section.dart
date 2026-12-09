@@ -82,30 +82,46 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     final planned = _readPlanned[date];
     final duty = _scanDuties[date];
     final pay = duty == null ? null : measurePayTurn(duty, _scanBase[date], _scanAllocated[date]);
+    final isRdw = pay?.restDay == true;
+    final isSpare = _scanBase[date]?.isSpare == true;
+    final timesMatch = planned != null && duty != null &&
+        planned.on == duty.bookOn && planned.off == duty.bookOff;
     return TimesheetReviewCard(
       key: ValueKey('unread-$date'),
       date: DateTime.parse(date),
-      status: 'No separate payroll confirmation',
+      status: isRdw ? 'RDW payment not confirmed' : 'Overtime not confirmed',
       group: TimesheetReviewGroup.awaiting,
       comparisons: [
-        (label: 'Timesheet', value: planned == null ? 'No separate entry' : '${planned.on}–${planned.off}'),
+        (label: 'Timesheet', value: isRdw ? 'No RW code recognised' :
+            planned == null ? 'No separate entry' : '${planned.on}–${planned.off}'),
         (label: 'Roster Buddy', value: pay == null ? 'No entry' :
             pay.restDay ? 'Rest-day working' : '${pay.overtime} min overtime'),
       ],
       details: [
-        const Text('A longer Spare allocation can appear in Planned Time without an O code. This does not establish that payment is missing.'),
+        if (isRdw) ...[
+          Text(timesMatch
+              ? 'Shift times match, but Roster Buddy records a rest day worked. No RW code was recognised on the timesheet.'
+              : 'Roster Buddy records a rest day worked, but no RW code was recognised. Check the shift times and classification.'),
+          if (planned != null) Text('Timesheet planned: ${planned.on}–${planned.off}'),
+          const Text('Check that the RDW allowance has been included. This does not prove payment is missing.'),
+        ] else if (isSpare)
+          const Text('Extended Spare shifts do not need an O code if the full shift times match. Check the original timesheet for any difference in times.')
+        else
+          const Text('No overtime code was recognised. Check the original timesheet before querying payment.'),
         const SizedBox(height: 8),
         Text(_rosterText(date)),
         for (final entry in local) _localReviewButton(entry),
       TextButton.icon(
         icon: const Icon(Icons.email_outlined),
-        label: const Text('Verify missing entry and email manager'),
+        label: Text(isRdw ? 'Query RDW payment with manager' : 'Query overtime with manager'),
         onPressed: () async {
           final verified = await showDialog<bool>(
             context: context,
             builder: (context) => AlertDialog(
               title: const Text('Check the original timesheet'),
-              content: const Text('Have you checked that the overtime or rest-day working is genuinely missing from the original payroll timesheet, rather than missed by the scanner?'),
+              content: Text(isRdw
+                  ? 'Have you checked that this was a rest day worked and the original timesheet does not show an RW code?'
+                  : 'Have you checked the original timesheet for the expected overtime entry?'),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Not yet')),
                 FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, open email')),
@@ -114,7 +130,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           );
           if (verified == true && mounted) {
             await _emailManager('${displayDate(DateTime.parse(date))}\n'
-                'Timesheet: no separate overtime or rest-day working entry (checked against original). Please confirm payment.\n'
+                (isRdw ? 'Timesheet: no separate RW code (checked against original). Please confirm the RDW allowance.\n'
+                : 'Timesheet: no separate overtime entry (checked against original). Please confirm payment.\n') +
+                (planned == null ? '' : 'Timesheet planned: ${planned.on}–${planned.off}\n') +
+                
                 'Roster Buddy:\n${_rosterText(date)}');
           }
         },
