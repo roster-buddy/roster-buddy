@@ -129,11 +129,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             ),
           );
           if (verified == true && mounted) {
-            await _emailManager('${displayDate(DateTime.parse(date))}\n'
+            await _emailManager('${displayDate(DateTime.parse(date))}\n' +
                 (isRdw ? 'Timesheet: no separate RW code (checked against original). Please confirm the RDW allowance.\n'
                 : 'Timesheet: no separate overtime entry (checked against original). Please confirm payment.\n') +
                 (planned == null ? '' : 'Timesheet planned: ${planned.on}–${planned.off}\n') +
-                
                 'Roster Buddy:\n${_rosterText(date)}');
           }
         },
