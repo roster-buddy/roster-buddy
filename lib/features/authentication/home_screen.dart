@@ -3768,24 +3768,22 @@ class _DashboardPageState extends State<_DashboardPage> {
                     _loadDashboardDuties();
                   },
                 ),
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (duty != null || isGrantedAnnualLeave) Expanded(child: _DutyHistorySection(
+                DayActionGrid(children: [
+                  if (duty != null || isGrantedAnnualLeave) _DutyHistorySection(
                     future: DutyHistoryService().load(date, _dutyResolver.getDutiesForDate(date)),
                     onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); },
-                  )),
-                  if (duty != null || isGrantedAnnualLeave) const SizedBox(width: 6),
-                  Expanded(child: DayDocumentLinks(date: date, tile: true)),
+                  ),
+                  DayDocumentLinks(date: date, tile: true),
                   if (duty?.dutyType.countsAsWorking == true &&
                       (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)) ...[
-                    const SizedBox(width: 6),
-                    Expanded(child: DayActionTile(icon: Icons.flight_takeoff,
+                    DayActionTile(icon: Icons.flight_takeoff,
                       label: 'Request Annual Leave', destructive: true,
                       onTap: () {
                         Navigator.of(sheetContext).pop();
                         Future<void>.delayed(const Duration(milliseconds: 150), () {
                           if (mounted) widget.onCalendarAction(date, _CalendarDayAction.requestAnnualLeave);
                         });
-                      })),
+                      }),
                   ],
                 ]),
                 if (duty != null && duty.dutyType == DutyType.restDay && !isGrantedAnnualLeave)
@@ -8164,24 +8162,22 @@ class _CalendarPageState extends State<_CalendarPage> {
                   },
                   onChanged: _loadMonth,
                 ),
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (duty != null || isGrantedAnnualLeave) Expanded(child: _DutyHistorySection(
+                DayActionGrid(children: [
+                  if (duty != null || isGrantedAnnualLeave) _DutyHistorySection(
                     future: DutyHistoryService().load(date, _dutyResolver.getDutiesForDate(date)),
                     onChanged: () { widget.onRosterChanged(); _loadMonth(); },
-                  )),
-                  if (duty != null || isGrantedAnnualLeave) const SizedBox(width: 6),
-                  Expanded(child: DayDocumentLinks(date: date, tile: true)),
+                  ),
+                  DayDocumentLinks(date: date, tile: true),
                   if (duty?.dutyType == DutyType.working && !isGrantedAnnualLeave &&
                       !_advanceLeaveDateKeys.contains(_dateKey(date)) &&
                       (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)) ...[
-                    const SizedBox(width: 6),
-                    Expanded(child: DayActionTile(icon: Icons.flight_takeoff,
+                    DayActionTile(icon: Icons.flight_takeoff,
                       label: 'Request Annual Leave', destructive: true,
                       onTap: () {
                         Navigator.of(sheetContext).pop();
                         _handleDayAction(date: date, duty: duty,
                           action: _CalendarDayAction.requestAnnualLeave);
-                      })),
+                      }),
                   ],
                 ]),
                 if (duty == null && !isGrantedAnnualLeave) ...[

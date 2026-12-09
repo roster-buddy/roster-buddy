@@ -101,4 +101,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('working day actions use two equal columns and leave the third tile on row two', (tester) async {
+    var requested = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+      child: SizedBox(width: 340, child: DayActionGrid(children: [
+        DayActionTile(icon: Icons.history, label: 'Roster History', onTap: () {}),
+        DayActionTile(icon: Icons.description_outlined, label: 'Documents (3)', onTap: () {}),
+        DayActionTile(icon: Icons.flight_takeoff, label: 'Request Annual Leave',
+          destructive: true, onTap: () { requested++; }),
+      ])),
+    ))));
+    final tiles = find.byType(DayActionTile);
+    expect(tiles, findsNWidgets(3));
+    final first = tester.getRect(tiles.at(0));
+    final second = tester.getRect(tiles.at(1));
+    final third = tester.getRect(tiles.at(2));
+    expect(first.size, second.size);
+    expect(first.size, third.size);
+    expect(first.top, second.top);
+    expect(first.left, third.left);
+    expect(third.top, first.bottom + 6);
+    await tester.tap(tiles.at(2));
+    expect(requested, 1);
+    expect(tester.takeException(), isNull);
+  });
+
 }

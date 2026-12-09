@@ -169,3 +169,32 @@ class RestDayActionTiles extends StatelessWidget {
     ],
   );
 }
+
+/// Consistent two-column day actions. An unpaired action keeps its half-width
+/// tile instead of stretching or squeezing the first row into three columns.
+class DayActionGrid extends StatelessWidget {
+  const DayActionGrid({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.length == 1) return children.single;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < children.length; i += 2) ...[
+          if (i > 0) const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: children[i]),
+              const SizedBox(width: 6),
+              Expanded(child: i + 1 < children.length
+                  ? children[i + 1] : const SizedBox.shrink()),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
