@@ -66,4 +66,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('rest day actions are matching tiles and preserve pending state', (tester) async {
+    var requests = 0, allocations = 0;
+    Future<void> show(bool pending) => tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: Center(child: SizedBox(width: 340, child: RestDayActionTiles(
+        pending: pending, onRequest: () { requests++; },
+        onAllocate: () { allocations++; },
+      ))),
+    )));
+    await show(true);
+    final remove = find.text('Remove RDW\nRequest');
+    final allocate = find.text('Allocate Shift\n– RDW');
+    expect(remove, findsOneWidget);
+    expect(allocate, findsOneWidget);
+    final tiles = find.byType(DayActionTile);
+    expect(tiles, findsNWidgets(2));
+    expect(tester.getSize(tiles.first), tester.getSize(tiles.last));
+    await tester.tap(remove);
+    await tester.tap(allocate);
+    expect(requests, 1);
+    expect(allocations, 1);
+    expect(find.text('RDW request pending approval'), findsOneWidget);
+    await show(false);
+    expect(find.text('Apply for\nRDW'), findsOneWidget);
+    expect(find.text('RDW request pending approval'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
 }

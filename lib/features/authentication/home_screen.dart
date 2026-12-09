@@ -358,6 +358,8 @@ Widget _inlineJobCard(Future<JobCardMatch?> future, JobCardService service) =>
         return FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFF1769AA), foregroundColor: Colors.white,
+            disabledBackgroundColor: const Color(0xFF334B62),
+            disabledForegroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             minimumSize: const Size(0, 44),
             textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
@@ -3786,6 +3788,20 @@ class _DashboardPageState extends State<_DashboardPage> {
                       })),
                   ],
                 ]),
+                if (duty != null && duty.dutyType == DutyType.restDay && !isGrantedAnnualLeave)
+                  RestDayActionTiles(
+                    pending: _dashboardPendingRdwDates.contains(_dashboardDateKey(date)),
+                    onRequest: () {
+                      final pending = _dashboardPendingRdwDates.contains(_dashboardDateKey(date));
+                      Navigator.of(sheetContext).pop();
+                      widget.onCalendarAction(date, pending ? _CalendarDayAction.removeRestDayWork
+                          : _CalendarDayAction.requestRestDayWork);
+                    },
+                    onAllocate: () {
+                      Navigator.of(sheetContext).pop();
+                      _showDashboardAllocateShiftDialog(date: date, originalDuty: duty);
+                    },
+                  ),
                 if (duty == null && !isGrantedAnnualLeave) ...[
                   const SizedBox(height: 12),
                   _PinnedDayAction(
@@ -5539,19 +5555,17 @@ class _RosterSourceBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colour = Theme.of(context).brightness == Brightness.dark
-        ? Theme.of(context).colorScheme.primary : const Color(0xFF1769AA);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: colour.withValues(alpha: 0.10),
+        color: const Color(0xFF243744),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         unavailable ? 'U' : _label,
-        style: TextStyle(
-          color: colour,
-          fontSize: 11,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
           fontWeight: FontWeight.w800,
         ),
       ),
@@ -8243,60 +8257,23 @@ class _CalendarPageState extends State<_CalendarPage> {
                       _leaveRequestsByDate[_dateKey(date)]!,
                     ),
                   ],
-                  if (duty != null && duty.dutyType == DutyType.restDay) ...[
-                    if (_pendingRdwDates.contains(_dateKey(date))) ...[
-                      const ListTile(
-                        leading: Icon(Icons.schedule_outlined),
-                        title: Text('RDW request pending approval'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () {
-                          Navigator.of(sheetContext).pop();
-                          _handleDayAction(
-                            date: date,
-                            duty: duty,
-                            action: _CalendarDayAction.removeRestDayWork,
-                            resolveFresh: false,
-                          );
-                        },
-                        child: const Text('Remove RDW request'),
-                      ),
-                    ] else
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton(
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            _handleDayAction(
-                              date: date,
-                              duty: duty,
-                              action: _CalendarDayAction.requestRestDayWork,
-                            );
-                          },
-                          child: const Text('Apply for rest day work'),
-                        ),
-                      ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(sheetContext).pop();
-                          _handleDayAction(
-                            date: date,
-                            duty: duty,
-                            action: _CalendarDayAction.allocateShift,
-                          );
-                        },
-                        icon: const Icon(Icons.add_circle_outline),
-                        label: const Text('Allocate shift – RDW'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: workingGreen,
-                        ),
-                      ),
+                  if (duty != null && duty.dutyType == DutyType.restDay)
+                    RestDayActionTiles(
+                      pending: _pendingRdwDates.contains(_dateKey(date)),
+                      onRequest: () {
+                        final pending = _pendingRdwDates.contains(_dateKey(date));
+                        Navigator.of(sheetContext).pop();
+                        _handleDayAction(date: date, duty: duty,
+                          action: pending ? _CalendarDayAction.removeRestDayWork
+                              : _CalendarDayAction.requestRestDayWork,
+                          resolveFresh: !pending);
+                      },
+                      onAllocate: () {
+                        Navigator.of(sheetContext).pop();
+                        _handleDayAction(date: date, duty: duty,
+                          action: _CalendarDayAction.allocateShift);
+                      },
                     ),
-                    const SizedBox(height: 10),
-                  ],
                 if (pendingMove != null) ...[
                   const SizedBox(height: 12),
                   FilledButton(
@@ -11764,7 +11741,8 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
         ),
         style: TextStyle(fontSize: _editing ? 28 : 32, fontWeight: FontWeight.w900, color: shiftText),
       ),
-      if (nextDay) Text('+1 day', style: TextStyle(color: shiftText, fontSize: 12)),
+      if (overnight) Text(nextDay ? '+1 day' : ' ',
+        style: TextStyle(color: shiftText, fontSize: 12)),
     ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!_editing) Text('${weekdays[date.weekday-1]} ${date.day} ${months[date.month-1]} ${date.year}',

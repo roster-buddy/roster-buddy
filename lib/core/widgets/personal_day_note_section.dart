@@ -145,7 +145,6 @@ class _PersonalDayNoteSectionState extends State<PersonalDayNoteSection> {
               const Text('Plans & notes', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 3),
               Text(_loading ? 'Loading notes…' : _note ?? 'Add a private note',
-                maxLines: 2, overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: colors.onSurfaceVariant)),
             ])),
             Icon(Icons.chevron_right, color: colors.primary),

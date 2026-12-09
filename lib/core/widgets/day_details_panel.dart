@@ -95,6 +95,9 @@ class DayActionTile extends StatelessWidget {
     final displayLabel = switch (label) {
       'Roster History' => 'Roster\nHistory',
       'Request Annual Leave' => 'Request\nAnnual Leave',
+      'Remove RDW Request' => 'Remove RDW\nRequest',
+      'Allocate Shift – RDW' => 'Allocate Shift\n– RDW',
+      'Apply for RDW' => 'Apply for\nRDW',
       _ when label.startsWith('Documents (') =>
           label.replaceFirst(' (', '\n('),
       _ => label,
@@ -126,4 +129,39 @@ class DayActionTile extends StatelessWidget {
       ),
     ));
   }
+}
+
+class RestDayActionTiles extends StatelessWidget {
+  const RestDayActionTiles({super.key, required this.pending,
+    required this.onRequest, required this.onAllocate});
+  final bool pending;
+  final VoidCallback onRequest;
+  final VoidCallback onAllocate;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(child: DayActionTile(
+          icon: pending ? Icons.remove_circle_outline : Icons.schedule_send_outlined,
+          label: pending ? 'Remove RDW Request' : 'Apply for RDW',
+          onTap: onRequest,
+        )),
+        const SizedBox(width: 6),
+        Expanded(child: DayActionTile(
+          icon: Icons.add_circle_outline,
+          label: 'Allocate Shift – RDW',
+          onTap: onAllocate,
+        )),
+      ]),
+      if (pending) const ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.schedule_outlined),
+        title: Text('RDW request pending approval'),
+      ),
+    ],
+  );
 }
