@@ -53,9 +53,20 @@ export function readJobCardHeader(text, summaryText = text) {
   const minutes = s => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1]);
   if (hours && minutes(hours[1]) !== (minutes(off[1]) - minutes(on[1]) + 1440) % 1440) return null;
   const [, plan, turn, day] = title;
+  const canonicalDate = value => {
+    let [d, m, y] = value.split('/').map(Number);
+    if (y < 100) y += y >= 70 ? 1900 : 2000;
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 ||
+        date.getUTCDate() !== d) return null;
+    return [String(d).padStart(2, '0'), String(m).padStart(2, '0'), String(y)].join('/');
+  };
+  const startDate = canonicalDate(from[1]), endDate = canonicalDate(to[1]);
+  if (!startDate || !endDate ||
+      startDate.split('/').reverse().join('') > endDate.split('/').reverse().join('')) return null;
   // Canonical header first, followed by the complete original working text.
   return [title[0].replace(/\s+/g, ' '), 'Days ' + day,
-    'From ' + from[1] + ' To ' + to[1], 'On ' + on[1], 'Off ' + off[1],
+    'From ' + startDate + ' To ' + endDate, 'On ' + on[1], 'Off ' + off[1],
     ...(hours ? ['Hrs ' + hours[1]] : []), text.trim()].join('\n');
 }
 

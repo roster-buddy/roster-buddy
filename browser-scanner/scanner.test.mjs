@@ -364,8 +364,17 @@ test('original Sunday PDF headers use embedded text, including single-digit turn
     const raw = `Created 07/12/26 1158 - Please return to DTCM LTP WO${turn} SUN\nLTP WO${turn}\nDVR\nOn\n${on}\nOff\n${off}\nHrs\n${hours}\nDays SUN\nFrom 13/12/26\nTo\n09/05/27\nBTP West Mids\nWO103 CONDUCTOR`;
     const result = readJobCardHeader(raw);
     assert.ok(result, 'turn ' + turn);
-    assert.ok(result.startsWith(`LTP WO${turn} SUN\nDays SUN\nFrom 13/12/26 To 09/05/27\nOn ${on}\nOff ${off}\nHrs ${hours}`));
+    assert.ok(result.startsWith(`LTP WO${turn} SUN\nDays SUN\nFrom 13/12/2026 To 09/05/2027\nOn ${on}\nOff ${off}\nHrs ${hours}`));
     assert.ok(result.endsWith(raw));
     assert.equal(readJobCardHeader(raw.replace('09/05/27','')), null);
   }
+});
+
+
+test('job card validity dates use full years, reject invalid or reversed ranges', async () => {
+  const {readJobCardHeader} = await import('../web/roster_scanner.mjs');
+  const raw = 'STP WO208 SX\nBOOK ON 08:11\nBOOK OFF 17:10\nHrs 08:59\nFrom 9/11/26\nTo 13/11/2026';
+  assert.match(readJobCardHeader(raw), /From 09\/11\/2026 To 13\/11\/2026/);
+  assert.equal(readJobCardHeader(raw.replace('9/11/26', '31/11/26')), null);
+  assert.equal(readJobCardHeader(raw.replace('9/11/26', '14/11/26')), null);
 });
