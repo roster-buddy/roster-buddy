@@ -5360,7 +5360,7 @@ class _DutyHistorySectionState extends State<_DutyHistorySection> {
       final duties = snapshot.data ?? const <Duty>[];
       final loading = snapshot.connectionState == ConnectionState.waiting;
       return DayActionTile(icon: Icons.history,
-        label: 'Roster history',
+        label: 'Roster History',
         onTap: loading ? null : () {
           if (duties.isEmpty) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(

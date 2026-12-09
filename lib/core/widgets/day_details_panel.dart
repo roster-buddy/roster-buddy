@@ -93,7 +93,7 @@ class DayActionTile extends StatelessWidget {
     // Explicit line breaks keep full labels readable in all three columns.
     // FittedBox only scales down if necessary (narrow screens/large text).
     final displayLabel = switch (label) {
-      'Roster history' => 'Roster\nhistory',
+      'Roster History' => 'Roster\nHistory',
       'Request Annual Leave' => 'Request\nAnnual Leave',
       _ when label.startsWith('Documents (') =>
           label.replaceFirst(' (', '\n('),

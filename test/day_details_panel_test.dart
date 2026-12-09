@@ -49,7 +49,7 @@ void main() {
       child: MediaQuery(
         data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
         child: SizedBox(width: 270, child: Row(children: [
-          Expanded(child: DayActionTile(icon: Icons.history, label: 'Roster history', onTap: () {})),
+          Expanded(child: DayActionTile(icon: Icons.history, label: 'Roster History', onTap: () {})),
           const SizedBox(width: 6),
           Expanded(child: DayActionTile(icon: Icons.description_outlined, label: 'Documents (4)', onTap: () {})),
           const SizedBox(width: 6),
@@ -57,7 +57,7 @@ void main() {
         ])),
       ),
     ))));
-    for (final label in ['Roster\nhistory', 'Documents\n(4)', 'Request\nAnnual Leave']) {
+    for (final label in ['Roster\nHistory', 'Documents\n(4)', 'Request\nAnnual Leave']) {
       final finder = find.text(label);
       expect(finder, findsOneWidget);
       expect(tester.widget<Text>(finder).overflow, isNot(TextOverflow.ellipsis));
