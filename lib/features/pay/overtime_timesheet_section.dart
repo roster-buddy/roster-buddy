@@ -13,6 +13,7 @@ import 'pay_store.dart';
 import 'roster_pay.dart';
 import 'timesheet_overtime_rows.dart';
 import 'timesheet_review_layout.dart';
+import 'timesheet_evidence_store.dart';
 import '../smart_scan/smart_scan_local_engine.dart';
 import '../smart_scan/smart_scan_page_text_reconstructor.dart';
 import '../smart_scan/smart_scan_result.dart';
@@ -22,6 +23,7 @@ class OvertimeTimesheetSection extends StatefulWidget {
     required this.userId,
     required this.refreshVersion,
     this.showUploadWhenEmpty = false,
+    this.actionsOnly = false,
     this.initialScanPages,
     super.key,
   });
@@ -29,6 +31,7 @@ class OvertimeTimesheetSection extends StatefulWidget {
   final String userId;
   final int refreshVersion;
   final bool showUploadWhenEmpty;
+  final bool actionsOnly;
   final List<SmartScanResult>? initialScanPages;
 
   @override
@@ -37,7 +40,7 @@ class OvertimeTimesheetSection extends StatefulWidget {
 
 typedef _OvertimeEntry = ({
   Duty duty, Duty booking, String source, int minutes, String signature,
-  int? amendedMinutes, DateTime? deferredUntil,
+  int? amendedMinutes, DateTime? deferredUntil, bool managerFollowUp,
 });
 
 class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
@@ -46,6 +49,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   final _confirmed = <String>{};
   late Future<List<_OvertimeEntry>> _entries = _load();
   bool _scanning = false;
+  String? _savedReviewError;
+  Map<String, TimesheetDayEvidence> _evidence = {};
+  TimesheetEvidenceStore get _evidenceStore => TimesheetEvidenceStore(widget.userId);
   String? _scanSummary;
   bool _checkedScan = false;
   List<TimesheetAttendanceRow> _payrollRows = [];
@@ -173,27 +179,29 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         '${duty.rawText == 'edited_times' ? '' : '\nRecorded times may be rostered rather than manually confirmed.'}';
   }
 
-  Future<void> _emailManager(String details) async {
+  Future<bool> _emailManager(String details) async {
     String? address;
     try {
       address = await managerEmailForAction(context);
     } catch (_) {
       _notice('Could not save or load your manager email address.');
-      return;
+      return false;
     }
-    if (address == null || !mounted) return;
+    if (address == null || !mounted) return false;
     var identity = '';
     try { identity = await driverNumberEmailLine(); } catch (_) { /* Optional identity. */ }
-    if (!mounted) return;
+    if (!mounted) return false;
     final body = 'Hi,\n\nPlease could you check the following discrepancies between my payroll timesheet and my Roster Buddy records?\n\n'
         '$details\n\nCould you confirm which entries are correct and arrange any necessary amendments?\n\nThanks'
         '${identity.isEmpty ? '' : '\n$identity'}';
     final uri = Uri.parse('mailto:$address?subject=${Uri.encodeComponent('Timesheet discrepancies')}&body=${Uri.encodeComponent(body)}');
     try {
-      if (!await launchUrl(uri, webOnlyWindowName: '_self')) _notice('Could not open your email app.');
+      if (await launchUrl(uri, webOnlyWindowName: '_self')) return true;
+      _notice('Could not open your email app.');
     } catch (_) {
       _notice('Could not open your email app.');
     }
+    return false;
   }
 
   String _emailDetails(TimesheetAttendanceRow row) =>
@@ -281,6 +289,11 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         _scanSummary = '${_discrepancies.length} discrepancies remaining.';
         _entries = _load();
       });
+      if (matches && !_payrollRows.any((other) => other.date == row.date &&
+          _group(other) != TimesheetReviewGroup.resolved) &&
+          !_unreadAttendanceDates.contains(row.date)) {
+        await _evidenceStore.removeVerified(_evidence, {row.date});
+      }
       _notice(matches ? 'Roster Buddy updated.' : 'Worked times updated. Review remaining differences.');
     } catch (_) {
       _notice(persisted
@@ -385,10 +398,42 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialScanPages != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _checkSelectedPages();
-      });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.initialScanPages != null) {
+        _checkSelectedPages();
+      } else {
+        _restoreSavedChecks();
+      }
+    });
+  }
+
+  Future<void> _restoreSavedChecks() async {
+    if (_scanning || !mounted) return;
+    final owner = widget.userId;
+    setState(() { _scanning = true; _savedReviewError = null; });
+    try {
+      final evidence = await _evidenceStore.load();
+      final entries = await _entries;
+      if (!mounted || widget.userId != owner) return;
+      if (evidence.isEmpty) {
+        setState(() {
+          _evidence = {};
+          _payrollRows = [];
+          _payrollStatuses = {};
+          _discrepancies.clear();
+          _unreadAttendanceDates = [];
+          _matchedSpareDates = [];
+          _checkedScan = false;
+        });
+        return;
+      }
+      await _compareEvidence(evidence, entries, announce: false);
+    } catch (_) {
+      if (mounted && widget.userId == owner) setState(() =>
+        _savedReviewError = 'Could not load saved timesheet checks. Tap to retry.');
+    } finally {
+      if (mounted && widget.userId == owner) setState(() => _scanning = false);
     }
   }
 
@@ -435,6 +480,11 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         oldWidget.userId != widget.userId) {
       _confirmed.clear();
       _entries = _load();
+      if (widget.initialScanPages == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _restoreSavedChecks();
+        });
+      }
     }
   }
 
@@ -471,7 +521,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         },
         minutes: minutes, signature: signature,
         amendedMinutes: int.tryParse(review?[3] ?? ''),
-        deferredUntil: review?[1] == 'pending' ? DateTime.tryParse(review![2]) : null,
+        deferredUntil: review?[1] == 'pending' || review?[1] == 'manager' ? DateTime.tryParse(review![2]) : null,
+        managerFollowUp: review?[1] == 'manager',
       ));
     }
     return entries..sort((a, b) => b.duty.date.compareTo(a.duty.date));
@@ -489,7 +540,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       await _prefs.setStringList('$key.review', [
         entry.signature,
         status,
-        status == 'pending' ? detail : '',
+        status == 'pending' || status == 'manager' ? detail : '',
         status == 'amended' ? detail : entry.amendedMinutes?.toString() ?? '',
       ]);
       if (mounted) setState(() {
@@ -546,14 +597,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       if (mounted && amendment != null) await _save(entry, action, amendment);
     } else if (action == 'pending' || action == 'manager') {
       if (action == 'manager') {
-        await _emailManager('${displayDate(entry.duty.date)}\n'
+        final opened = await _emailManager('${displayDate(entry.duty.date)}\n'
             'Timesheet: not confirmed against this recorded overtime.\n'
             'Roster Buddy: booked ${entry.booking.bookOn}–${entry.booking.bookOff}, '
             'recorded ${entry.duty.bookOn}–${entry.duty.bookOff}, '
             '${entry.amendedMinutes ?? entry.minutes} min overtime.');
+        if (!opened) return;
       }
       if (mounted) {
-        await _save(entry, 'pending', followingTuesday(DateTime.now()).toIso8601String());
+        await _save(entry, action, followingTuesday(DateTime.now()).toIso8601String());
       }
     } else {
       await _save(entry, action);
@@ -594,24 +646,6 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           for (final reading in page.additionalReadings)
             ...timesheetAttendanceRows(reading),
       });
-      final overtime = rows.where((row) => row.type != 'RW').toList();
-      final restDays = rows.where((row) => row.type == 'RW').toList();
-      final statuses = <String, String>{};
-      var matched = 0;
-      for (final entry in pending) {
-        if (!mounted) return;
-        final date = payDateKey(entry.duty.date);
-        final candidates = rows.where((row) => row.date == date).toList();
-        if ((entry.amendedMinutes == null || entry.amendedMinutes == entry.minutes) &&
-            candidates.length == 1 && candidates.single.type == 'O' && candidates.single.plannedOn == entry.booking.bookOn &&
-            candidates.single.plannedOff == entry.booking.bookOff &&
-            candidates.single.workedOn == entry.duty.bookOn &&
-            candidates.single.workedOff == entry.duty.bookOff &&
-            await _save(entry, 'confirmed')) {
-          matched++;
-          statuses[_rowId(candidates.single)] = 'Confirmed against recorded overtime';
-        }
-      }
       final plannedReadings = <String, Set<({String on, String off})>>{};
       for (final page in pages) {
         for (final reading in [page.fullText, timesheetGeometryText(page),
@@ -630,7 +664,45 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         for (final page in pages)
           ...timesheetReadDates(SmartScanPageTextReconstructor.reconstruct(page)),
       };
-      final dates = readDates.toList()..sort();
+      final incoming = <String, TimesheetDayEvidence>{
+        for (final date in readDates) date: TimesheetDayEvidence(
+          rows.where((row) => row.date == date).toList(),
+          plannedReadings[date] ?? <PlannedTimes>{}),
+      };
+      try {
+        await _evidenceStore.merge(incoming);
+      } catch (_) {
+        if (mounted) setState(() => _savedReviewError =
+          'Could not save this timesheet check. Keep the original and reupload it.');
+      }
+      if (!mounted) return;
+      await _compareEvidence(incoming, pending);
+  }
+
+  Future<void> _compareEvidence(Map<String, TimesheetDayEvidence> evidence,
+      List<_OvertimeEntry> pending, {bool announce = true}) async {
+      final rows = mergeTimesheetRows(evidence.values.expand((day) => day.rows));
+      final plannedReadings = {for (final entry in evidence.entries)
+        entry.key: entry.value.planned};
+      final overtime = rows.where((row) => row.type != 'RW').toList();
+      final restDays = rows.where((row) => row.type == 'RW').toList();
+      final statuses = <String, String>{};
+      var matched = 0;
+      for (final entry in pending) {
+        if (!mounted) return;
+        final date = payDateKey(entry.duty.date);
+        final candidates = rows.where((row) => row.date == date).toList();
+        if ((entry.amendedMinutes == null || entry.amendedMinutes == entry.minutes) &&
+            candidates.length == 1 && candidates.single.type == 'O' && candidates.single.plannedOn == entry.booking.bookOn &&
+            candidates.single.plannedOff == entry.booking.bookOff &&
+            candidates.single.workedOn == entry.duty.bookOn &&
+            candidates.single.workedOff == entry.duty.bookOff &&
+            await _save(entry, 'confirmed')) {
+          matched++;
+          statuses[_rowId(candidates.single)] = 'Confirmed against recorded overtime';
+        }
+      }
+      final dates = evidence.keys.toList()..sort();
       final unreadAttendanceDates = <String>[];
       final matchedSpareDates = <String>[];
       Map<String, Duty> base = {};
@@ -725,6 +797,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             '${unreadAttendanceDates.isEmpty ? '' : ' ${unreadAttendanceDates.length} dates need original-sheet verification.'}'
             '${rosterChecked ? '' : ' Roster lookup unavailable.'}';
       if (mounted) setState(() {
+        _evidence = evidence;
         _scanSummary = summary;
         _checkedScan = true;
         _payrollRows = rows;
@@ -740,7 +813,23 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           if (item.value.length == 1) item.key: item.value.single};
         _discrepancies..clear()..addAll(discrepancies);
       });
-      _notice(summary);
+      if (rosterChecked) {
+        final outstanding = <String>{
+          ...unreadAttendanceDates,
+          for (final row in rows)
+            if (timesheetReviewGroup(statuses[_rowId(row)],
+                discrepancy: discrepancies.contains(_rowId(row)),
+                rosterChecked: true) != TimesheetReviewGroup.resolved) row.date,
+        };
+        try {
+          await _evidenceStore.removeVerified(evidence,
+              evidence.keys.where((date) => !outstanding.contains(date)).toSet());
+        } catch (_) {
+          if (mounted) setState(() => _savedReviewError =
+              'Could not update saved timesheet checks. Tap to retry.');
+        }
+      }
+      if (announce) _notice(summary);
   }
 
   @override
@@ -753,10 +842,16 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       List<_OvertimeEntry> localFor(String date) =>
           pending.where((entry) => payDateKey(entry.duty.date) == date).toList();
       final covered = <String>{..._payrollRows.map((row) => row.date), ..._unreadAttendanceDates, ..._matchedSpareDates};
-      final unmatchedLocal = pending.where((entry) => !covered.contains(payDateKey(entry.duty.date))).toList();
+      final unmatchedLocal = pending.where((entry) => !covered.contains(payDateKey(entry.duty.date)) &&
+          (!widget.actionsOnly || entry.managerFollowUp)).toList();
       final needsAction = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.action).toList();
       final awaiting = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.awaiting).toList();
       final resolved = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.resolved).toList();
+      final actionable = needsAction.isNotEmpty || awaiting.isNotEmpty ||
+          _unreadAttendanceDates.isNotEmpty || unmatchedLocal.isNotEmpty;
+      if (widget.actionsOnly && !actionable && _savedReviewError == null && !snapshot.hasError) {
+        return const SizedBox.shrink();
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -778,6 +873,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           ),
           const SizedBox(height: 4),
           const Text('Review differences. Tap a date for full details.'),
+          if (_savedReviewError != null) ListTile(
+            title: Text(_savedReviewError!),
+            onTap: widget.initialScanPages != null ? () => _checkSelectedPages(reload: true) : _restoreSavedChecks,
+          ),
           if (widget.initialScanPages != null) ...[
             if (_scanning) const Text('Checking selected timesheet…'),
             if (_scanSummary != null && (!_checkedScan || !_rosterChecked || _payrollRows.isEmpty)) Text(_scanSummary!),
@@ -786,7 +885,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               icon: const Icon(Icons.refresh),
               label: const Text('Check selected timesheet again'),
             ),
-          ] else if ((pending.isNotEmpty || widget.showUploadWhenEmpty) &&
+          ] else if (!widget.actionsOnly && (pending.isNotEmpty || widget.showUploadWhenEmpty) &&
               SmartScanEngine.isSupported)
             OutlinedButton.icon(
               onPressed: _scanning || !snapshot.hasData ||
@@ -799,11 +898,11 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             const LinearProgressIndicator()
           else if (snapshot.hasError)
             const ListTile(title: Text('Could not load overtime. Pull down to retry.'))
-          else if (pending.isEmpty && !_checkedScan)
+          else if (!widget.actionsOnly && pending.isEmpty && !_checkedScan)
             const ListTile(title: Text('No locally recorded overtime awaiting confirmation.')),
           if (_checkedScan || pending.isNotEmpty) ...[
             const SizedBox(height: 8),
-            TimesheetReviewSection(
+            if (!widget.actionsOnly || needsAction.isNotEmpty) TimesheetReviewSection(
               key: const ValueKey('action'),
               group: TimesheetReviewGroup.action,
               title: 'Discrepancies to action',
@@ -812,7 +911,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               emptyMessage: _rosterChecked ? 'No confirmed discrepancies to action.' : 'No confirmed comparison available.',
               children: [for (final row in needsAction) _comparisonCard(row, localFor(row.date))],
             ),
-            TimesheetReviewSection(
+            if (!widget.actionsOnly || awaiting.isNotEmpty || _unreadAttendanceDates.isNotEmpty || unmatchedLocal.isNotEmpty) TimesheetReviewSection(
               key: const ValueKey('awaiting'),
               group: TimesheetReviewGroup.awaiting,
               title: 'Awaiting payroll confirmation',
@@ -825,7 +924,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                   TimesheetReviewCard(
                     key: ValueKey('local-${payDateKey(entry.duty.date)}'),
                     date: entry.duty.date,
-                    status: '${entry.amendedMinutes ?? entry.minutes} min overtime awaiting confirmation',
+                    status: entry.managerFollowUp ? 'Manager follow-up required · ${entry.amendedMinutes ?? entry.minutes} min overtime' : '${entry.amendedMinutes ?? entry.minutes} min overtime awaiting confirmation',
                     group: TimesheetReviewGroup.awaiting,
                     comparisons: [(label: 'Roster Buddy', value: '${entry.booking.bookOff} → ${entry.duty.bookOff}')],
                     details: [
@@ -835,7 +934,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                   ),
               ],
             ),
-            TimesheetReviewSection(
+            if (!widget.actionsOnly) TimesheetReviewSection(
               key: const ValueKey('resolved'),
               group: TimesheetReviewGroup.resolved,
               title: 'Confirmed and resolved',

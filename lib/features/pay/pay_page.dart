@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/formatters/roster_date_format.dart';
 import 'pay_store.dart';
+import 'overtime_timesheet_section.dart';
 import 'payslip_pdf_stub.dart'
     if (dart.library.js_interop) 'payslip_pdf_web.dart';
 import 'roster_pay.dart';
@@ -390,6 +391,22 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                     child: const Text('View shift breakdown'),
                   ),
                 ],
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.rule),
+                  label: const Text('Timesheet review'),
+                  onPressed: () async {
+                    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Timesheet review')),
+                        body: ListView(padding: const EdgeInsets.all(16), children: [
+                          OvertimeTimesheetSection(userId: widget.store.userId,
+                            refreshVersion: 0, showUploadWhenEmpty: true),
+                        ]),
+                      ),
+                    ));
+                    if (mounted) _select(_period);
+                  },
+                ),
                 OutlinedButton.icon(
                   onPressed: _payslips,
                   icon: const Icon(Icons.receipt_long_outlined),

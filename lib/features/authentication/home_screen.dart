@@ -2582,6 +2582,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                   key: ValueKey(user.id),
                   userId: user.id,
                   refreshVersion: _overtimeRefreshVersion,
+                  actionsOnly: true,
                 ),
               if (_baseRosterSetup case final action?) ...[
                 Card(
