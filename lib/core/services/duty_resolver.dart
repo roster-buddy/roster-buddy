@@ -632,7 +632,7 @@ class DutyResolver {
     final cycles = <_BaseRosterCycle>[];
     final starts = <String>{};
     for (final activation in activations) {
-      final id = activation['document_id'];
+      final id = activation['document_id'] as String;
       final start = activation['commencement_date'] as String;
       final document = processed[id];
       if (document == null || starts.contains(start)) continue;
@@ -650,19 +650,19 @@ class DutyResolver {
         if (result.canImport) {
           starts.add(start);
           cycles.add(_BaseRosterCycle(DateTime.parse(start), result.duties,
-              documentId: id as String, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
+              documentId: id, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
         }
         continue;
       }
       final rows = await _supabase.from(_dutyTableName)
           .select(_dutyColumns)
-          .eq('document_id', id as String)
+          .eq('document_id', id)
           .eq('source', 'base_roster')
           .eq('driver_number', rosterNumber);
       if (rows.isEmpty) continue;
       starts.add(start);
       cycles.add(_BaseRosterCycle(DateTime.parse(start), rows.map(_dutyFromRow),
-          documentId: id as String, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
+          documentId: id, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
           printed: false));
     }
     // A newly activated roster replaces older schedules from its start date,
