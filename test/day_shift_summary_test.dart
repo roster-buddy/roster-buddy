@@ -107,4 +107,50 @@ void main() {
     expect(find.byType(TextField), findsNothing);
   });
 
+  testWidgets('unavailable Sunday can view the booked job card without changing availability',
+      (tester) async {
+    final date = DateTime(2026, 12, 27);
+    final booked = Duty(date: date, source: RosterSource.baseRoster,
+      dutyType: DutyType.working, turnNumber: '104',
+      bookOn: '08:43', bookOff: '17:14');
+    Duty? viewed;
+    var changes = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayShiftSummary(
+      date: date, annualLeave: false,
+      duty: Duty(date: date, source: RosterSource.annualLeave,
+        dutyType: DutyType.unavailable, rawText: 'permanent_sunday_unavailable'),
+      loadRosteredShift: (day) async {
+        expect(day, date);
+        return booked;
+      },
+      openRosteredJobCard: (shift) async { viewed = shift; },
+      onChanged: () { changes++; },
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Unavailable'), findsOneWidget);
+    expect(find.text('Rostered shift · Turn 104'), findsOneWidget);
+    expect(find.text('View Job Card'), findsOneWidget);
+    await tester.tap(find.text('View Job Card'));
+    await tester.pumpAndSettle();
+    expect(viewed, same(booked));
+    expect(changes, 0);
+    expect(find.text('Unavailable'), findsOneWidget);
+    expect(find.text('Make myself available'), findsOneWidget);
+  });
+
+  testWidgets('unavailable Sunday without a booked turn has no job card action',
+      (tester) async {
+    final date = DateTime(2026, 12, 27);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayShiftSummary(
+      date: date, annualLeave: false,
+      duty: Duty(date: date, source: RosterSource.annualLeave,
+        dutyType: DutyType.unavailable, rawText: 'permanent_sunday_unavailable'),
+      loadRosteredShift: (_) async => null,
+      onChanged: () {},
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('View Job Card'), findsNothing);
+    expect(find.text('Make myself available'), findsOneWidget);
+  });
+
 }

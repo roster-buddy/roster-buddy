@@ -11702,7 +11702,11 @@ class _PinnedDayPanel extends StatelessWidget {
 }
 
 class DayShiftSummary extends StatefulWidget {
-  const DayShiftSummary({super.key, required this.date, required this.duty, required this.annualLeave, required this.onChanged});
+  const DayShiftSummary({super.key, required this.date, required this.duty,
+    required this.annualLeave, required this.onChanged,
+    this.loadRosteredShift, this.openRosteredJobCard});
+  final Future<Duty?> Function(DateTime)? loadRosteredShift;
+  final Future<void> Function(Duty)? openRosteredJobCard;
   final DateTime date;
   final Duty? duty;
   final bool annualLeave;
@@ -11725,7 +11729,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
   bool get _canMakeAvailable => !annualLeave && _canOfferSundayAvailability(duty);
   late final Future<_SundayAvailabilityState> _availabilityState = _sundayState(date);
 
-  late final Future<Duty?> _rosteredShift = DutyResolver()
+  late final Future<Duty?> _rosteredShift = widget.loadRosteredShift?.call(date) ?? DutyResolver()
       .getDutiesForDate(date)
       .then((duties) {
         final published = sundayPublishedDuty(duties);
@@ -11733,6 +11737,39 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       });
 
   bool _savingAvailability = false;
+  bool _openingRosteredJobCard = false;
+
+  Future<void> _viewRosteredJobCard(Duty shift) async {
+    if (_openingRosteredJobCard) return;
+    final turn = shift.turnNumber?.trim() ?? '';
+    if (turn.isEmpty) return;
+    setState(() => _openingRosteredJobCard = true);
+    try {
+      if (widget.openRosteredJobCard != null) {
+        await widget.openRosteredJobCard!(shift);
+        return;
+      }
+      final service = JobCardService();
+      final match = await service.findMatchingJobCard(
+        turnNumber: turn, dutyDate: date, bookOn: shift.bookOn,
+        bookOff: shift.bookOff, amendedTurn: shift.isAmendedTurn,
+      );
+      if (!mounted) return;
+      if (match == null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No matching Job Card is available for this rostered shift.')));
+        return;
+      }
+      await openJobCardViewer(context, service, match);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not open this Job Card. Please retry.')));
+      }
+    } finally {
+      if (mounted) setState(() => _openingRosteredJobCard = false);
+    }
+  }
 
   Future<void> _changeAvailability({bool restore = false}) async {
     if (_savingAvailability) return;
@@ -11945,13 +11982,22 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
                   : 'No booked shift on the current roster');
             }
             final turn = shift.displayTurnLabel;
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.schedule),
-              title: Text(turn == null || turn.isEmpty
-                  ? 'Rostered shift' : 'Rostered shift · $turn'),
-              subtitle: Text('${shift.bookOn ?? '—'}–${shift.bookOff ?? '—'}'),
-            );
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.schedule),
+                title: Text(turn == null || turn.isEmpty
+                    ? 'Rostered shift' : 'Rostered shift · $turn'),
+                subtitle: Text('${shift.bookOn ?? '—'}–${shift.bookOff ?? '—'}'),
+              ),
+              if (shift.turnNumber?.trim().isNotEmpty == true)
+                OutlinedButton.icon(
+                  onPressed: _openingRosteredJobCard
+                      ? null : () => _viewRosteredJobCard(shift),
+                  icon: const Icon(Icons.description_outlined),
+                  label: Text(_openingRosteredJobCard ? 'Opening Job Card…' : 'View Job Card'),
+                ),
+            ]);
           },
         ),
         const SizedBox(height: 8),
