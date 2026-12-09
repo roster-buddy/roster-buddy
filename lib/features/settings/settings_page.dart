@@ -1,3 +1,4 @@
+import '../../core/services/driver_email_identity.dart';
 import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
 import '../../core/app_build.dart';
@@ -4015,6 +4016,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
   static const List<String> _supportedDepots = <String>['Wolverhampton'];
 
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final TextEditingController _managerEmailController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _depotController =
       TextEditingController(text: 'Wolverhampton');
@@ -4036,6 +4038,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
 
   @override
   void dispose() {
+    _managerEmailController.dispose();
     _nameController.dispose();
     _depotController.dispose();
     _driverNumberController.dispose();
@@ -4060,6 +4063,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
 
     final Map<String, dynamic> metadata = user.userMetadata ?? {};
 
+    _managerEmailController.text = (metadata['manager_email'] ?? '').toString();
     _nameController.text = (metadata['full_name'] ?? '').toString();
     final String metadataDepot = (metadata['depot'] ?? '').toString();
     _depotController.text = _supportedDepots.contains(metadataDepot)
@@ -4186,6 +4190,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
               'driver_number': driverNumber,
         'roster_number': rosterCode,
               'payroll_number': payrollNumber,
+              'manager_email': _managerEmailController.text.trim(),
             },
           ),
         );
@@ -4414,6 +4419,19 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                           validator: (value) =>
                               _requiredNumber(value, 'payroll number'),
                         ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+            controller: _managerEmailController,
+            enabled: !_saving,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Manager email address',
+              helperText: 'Used for manager approvals and timesheet discrepancies.',
+              prefixIcon: Icon(Icons.email_outlined),
+              border: OutlineInputBorder(),
+            ),
+            validator: managerEmailValidator,
+          ),
                         const SizedBox(height: 16),
                         Card(
                           clipBehavior: Clip.antiAlias,

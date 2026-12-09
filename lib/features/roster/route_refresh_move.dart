@@ -5,8 +5,6 @@ import '../../core/formatters/roster_date_format.dart';
 class RouteRefreshMove {
   const RouteRefreshMove._();
 
-  static const recipient = 'Jason.smith2@wmtrains.co.uk';
-
   static DateTime _day(DateTime date) =>
       DateTime(date.year, date.month, date.day);
 
@@ -32,13 +30,14 @@ class RouteRefreshMove {
     required DateTime proposed,
     required DateTime today,
     required String driverDetails,
+    required String recipient,
   }) {
     if (!isSelectable(proposed, today: today, original: original)) {
       throw ArgumentError('Select a Monday–Friday date other than the original.');
     }
     final date = displayDate(original);
     final subject = 'Manager authorisation required - route refresh - $date';
-    final body = 'Hi Jason,\n\n'
+    final body = 'Hi,\n\n'
         'I have annual leave on $date, when my route refresh is rostered. '
         'Please can you authorise moving my route refresh to ${displayDate(proposed)}? '
         'Please confirm if this date is approved. My annual leave is to remain unchanged.\n\n'

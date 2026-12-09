@@ -1095,9 +1095,12 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
       }
       final driver = await driverNumberEmailLine();
       if (!mounted) return;
+      final recipient = notice.requiresManagerApproval && proposed != null
+          ? await managerEmailForAction(context) : null;
+      if (!mounted || (notice.requiresManagerApproval && proposed != null && recipient == null)) return;
       final uri = notice.requiresManagerApproval && proposed != null
           ? RouteRefreshMove.email(original: DateTime.parse(notice.date),
-              proposed: proposed, today: DateTime.now(), driverDetails: driver)
+              proposed: proposed, today: DateTime.now(), driverDetails: driver, recipient: recipient!)
           : _rosterBuddyMailUri(
         subject: notice.needsRescheduling ? 'Reschedule ${notice.sheetDutyLabel} - $date' : 'Annual leave follow-up - $date',
         body: notice.needsRescheduling

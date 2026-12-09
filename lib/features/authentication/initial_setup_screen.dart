@@ -1,3 +1,4 @@
+import '../../core/services/driver_email_identity.dart';
 import '../notifications/push_notification_settings.dart';
 import '../notifications/shift_reminder_preferences.dart';
 import '../upload/base_roster_activation_page.dart';
@@ -33,6 +34,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
   final GlobalKey<FormState> _driverFormKey = GlobalKey<FormState>();
   final GlobalKey<FormState> _leaveFormKey = GlobalKey<FormState>();
 
+  final TextEditingController _managerEmailController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _depotController =
       TextEditingController(text: 'Wolverhampton');
@@ -66,6 +68,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
 
   @override
   void dispose() {
+    _managerEmailController.dispose();
     _nameController.dispose();
     _depotController.dispose();
     _driverNumberController.dispose();
@@ -102,6 +105,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
     final Map<String, dynamic> metadata =
         user?.userMetadata ?? <String, dynamic>{};
 
+    _managerEmailController.text = (metadata['manager_email'] ?? '').toString();
     _nameController.text = (metadata['full_name'] ?? '').toString();
     final String savedDepot = (metadata['depot'] ?? '').toString();
     _depotController.text = _supportedDepots.contains(savedDepot)
@@ -396,6 +400,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
             'driver_number': driverNumber,
             'roster_number': rosterNumber,
             'payroll_number': payrollNumber,
+            'manager_email': _managerEmailController.text.trim(),
           },
         ),
       );
@@ -703,6 +708,19 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
             validator: (String? value) =>
                 _requiredNumber(value, 'payroll number'),
           ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _managerEmailController,
+            enabled: !_saving,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Manager email address',
+              helperText: 'Used for manager approvals and timesheet discrepancies.',
+              prefixIcon: Icon(Icons.email_outlined),
+              border: OutlineInputBorder(),
+            ),
+            validator: managerEmailValidator,
+          ),
           const SizedBox(height: 28),
           SizedBox(
             height: 52,
@@ -967,6 +985,7 @@ class _InitialSetupScreenState extends State<InitialSetupScreen> {
               children: [
                 _reviewRow('Name', _nameController.text.trim()),
                 _reviewRow('Depot', _depotController.text.trim()),
+                _reviewRow('Manager email', _managerEmailController.text.trim()),
                 _reviewRow(
                   'Payroll number',
                   _payrollNumberController.text.trim(),

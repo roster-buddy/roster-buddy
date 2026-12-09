@@ -8,6 +8,8 @@ import '../../core/models/duty.dart';
 import '../../core/models/duty_type.dart';
 import '../../core/services/duty_resolver.dart';
 import '../../core/services/driver_email_identity.dart';
+import '../../core/services/manual_duty_service.dart';
+import 'pay_store.dart';
 import 'roster_pay.dart';
 import 'timesheet_overtime_rows.dart';
 import '../smart_scan/smart_scan_local_engine.dart';
@@ -59,7 +61,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${displayDate(DateTime.parse(date))} · Check missing payroll entry',
           style: Theme.of(context).textTheme.titleMedium),
-      const Text('The date was read, but no overtime or RDW attendance was recognised. Check the original timesheet before contacting Jay.'),
+      const Text('The date was read, but no overtime or RDW attendance was recognised. Check the original timesheet before contacting your manager.'),
       const SizedBox(height: 8),
       const Text('Timesheet: No readable overtime/RDW entry'),
       const SizedBox(height: 4),
@@ -67,7 +69,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       Text(_rosterText(date)),
       TextButton.icon(
         icon: const Icon(Icons.email_outlined),
-        label: const Text('Verify missing entry and email Jay'),
+        label: const Text('Verify missing entry and email manager'),
         onPressed: () async {
           final verified = await showDialog<bool>(
             context: context,
@@ -81,7 +83,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             ),
           );
           if (verified == true && mounted) {
-            await _emailJay('${displayDate(DateTime.parse(date))}\n'
+            await _emailManager('${displayDate(DateTime.parse(date))}\n'
                 'Timesheet: overtime or rest-day working missing (checked against original).\n'
                 'Roster Buddy:\n${_rosterText(date)}');
           }
@@ -119,40 +121,19 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         '${duty.rawText == 'edited_times' ? '' : '\nRecorded times may be rostered rather than manually confirmed.'}';
   }
 
-  Future<void> _emailJay(String details) async {
-    final key = 'pay.${widget.userId}.timesheet-jay-email';
-    var address = await _prefs.getString(key) ?? '';
-    if (!mounted) return;
-    if (address.isEmpty) {
-      final form = GlobalKey<FormState>();
-      final result = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Jay’s email address'),
-          content: Form(key: form, child: TextFormField(
-            initialValue: address,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'Email address'),
-            onChanged: (value) => address = value,
-            validator: (value) => RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                .hasMatch(value?.trim() ?? '') ? null : 'Enter a valid email address.',
-          )),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-            FilledButton(onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(context, address.trim());
-            }, child: const Text('Save and open email')),
-          ],
-        ),
-      );
-      if (result == null || !mounted) return;
-      address = result;
-      await _prefs.setString(key, address);
+  Future<void> _emailManager(String details) async {
+    String? address;
+    try {
+      address = await managerEmailForAction(context);
+    } catch (_) {
+      _notice('Could not save or load your manager email address.');
+      return;
     }
+    if (address == null || !mounted) return;
     var identity = '';
     try { identity = await driverNumberEmailLine(); } catch (_) { /* Optional identity. */ }
     if (!mounted) return;
-    final body = 'Hi Jay,\n\nPlease could you check the following discrepancies between my payroll timesheet and my Roster Buddy records?\n\n'
+    final body = 'Hi,\n\nPlease could you check the following discrepancies between my payroll timesheet and my Roster Buddy records?\n\n'
         '$details\n\nCould you confirm which entries are correct and arrange any necessary amendments?\n\nThanks'
         '${identity.isEmpty ? '' : '\n$identity'}';
     final uri = Uri.parse('mailto:$address?subject=${Uri.encodeComponent('Timesheet discrepancies')}&body=${Uri.encodeComponent(body)}');
@@ -167,6 +148,88 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       '${displayDate(DateTime.parse(row.date))}\nTimesheet:\n${_payrollText(row)}\n'
       'Roster Buddy:\n${_rosterText(row.date)}\n'
       'Difference: ${_payrollStatuses[_rowId(row)] ?? 'Review required'}';
+
+  final _updatingDates = <String>{};
+  final _updatedRows = <String>{};
+
+  bool _canUpdate(TimesheetAttendanceRow row) {
+    final duty = _scanDuties[row.date];
+    if (duty == null || _updatedRows.contains(_rowId(row))) return false;
+    final pay = measurePayTurn(duty, _scanBase[row.date], _scanAllocated[row.date]);
+    if (row.type == 'RW' && duty.dutyType == DutyType.restDay) {
+      return _scanBase[row.date]?.dutyType == DutyType.restDay;
+    }
+    return duty.dutyType.countsAsWorking &&
+        pay.restDay == (row.type == 'RW') &&
+        (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff);
+  }
+
+  Future<void> _updateRecordedDuty(TimesheetAttendanceRow row) async {
+    if (!_canUpdate(row) || !_updatingDates.add(row.date)) return;
+    setState(() {});
+    try {
+      Map<String, Duty> base = {};
+      Map<String, Duty> allocated = {};
+      final date = DateTime.parse(row.date);
+      final current = await DutyResolver().getResolvedDutiesForRange(
+        date, date, onRosterVersions: (b, a) { base = b; allocated = a; });
+      final original = current[row.date];
+      final compared = _scanDuties[row.date];
+      if (original == null || compared == null ||
+          original.uniqueKey != compared.uniqueKey ||
+          original.rawText != compared.rawText || original.remarks != compared.remarks) {
+        _notice('Your duty has changed. Recheck the timesheet before updating.');
+        return;
+      }
+      final service = ManualDutyService();
+      if (row.type == 'RW' && original.dutyType == DutyType.restDay &&
+          base[row.date]?.dutyType == DutyType.restDay) {
+        await service.saveRestDayWorked(date: date,
+          turnNumber: allocated[row.date]?.turnNumber ?? original.turnNumber ?? '',
+          bookOn: row.workedOn, bookOff: row.workedOff, originalDuty: original);
+      } else if (original.dutyType.countsAsWorking &&
+          measurePayTurn(original, base[row.date], allocated[row.date]).restDay == (row.type == 'RW')) {
+        await service.saveEditedDuty(date: date,
+          turnNumber: original.turnNumber ?? '', bookOn: row.workedOn,
+          bookOff: row.workedOff, remarks: original.remarks ?? '',
+          originalDuty: original);
+      } else {
+        _notice('The duty type needs manual review before updating.');
+        return;
+      }
+      final verified = await DutyResolver().getResolvedDutiesForRange(
+        date, date, onRosterVersions: (b, a) { base = b; allocated = a; });
+      final saved = verified[row.date];
+      PayStore.changes.value++;
+      if (!mounted) return;
+      if (saved == null || saved.bookOn != row.workedOn || saved.bookOff != row.workedOff) {
+        _notice('Update saved but could not verify resolved times. Recheck the timesheet.');
+        return;
+      }
+      final pay = measurePayTurn(saved, base[row.date], allocated[row.date]);
+      final booked = allocated[row.date] ?? base[row.date];
+      final matches = pay.restDay == (row.type == 'RW') &&
+          (row.type == 'RW' || (booked?.bookOn == row.plannedOn &&
+            booked?.bookOff == row.plannedOff && pay.overtime == timesheetExtraMinutes(row)));
+      setState(() {
+        _scanDuties[row.date] = saved;
+        if (base[row.date] != null) _scanBase[row.date] = base[row.date]!;
+        if (allocated[row.date] != null) _scanAllocated[row.date] = allocated[row.date]!;
+        _updatedRows.add(_rowId(row));
+        if (matches) _discrepancies.remove(_rowId(row));
+        _payrollStatuses[_rowId(row)] = matches
+            ? 'Updated immediately — matches timesheet'
+            : 'Worked times updated — booking or pay difference remains';
+        _scanSummary = '${_discrepancies.length} discrepancies remaining.';
+        _entries = _load();
+      });
+      _notice(matches ? 'Roster Buddy updated.' : 'Worked times updated. Review remaining differences.');
+    } catch (_) {
+      _notice('Could not update or verify this duty. Recheck before retrying.');
+    } finally {
+      if (mounted) setState(() => _updatingDates.remove(row.date));
+    }
+  }
 
   Widget _comparisonCard(TimesheetAttendanceRow row) {
     final id = _rowId(row);
@@ -191,9 +254,18 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             Text(_rosterText(row.date)),
           ])),
         ]),
+        if (_canUpdate(row) || _updatedRows.contains(id))
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _updatedRows.contains(id),
+            title: const Text('Timesheet correct — update Roster Buddy now'),
+            subtitle: const Text('Use the payroll worked times; keep the original roster booking.'),
+            onChanged: _updatedRows.contains(id) || _updatingDates.contains(row.date) || _scanning
+                ? null : (checked) { if (checked == true) _updateRecordedDuty(row); },
+          ),
         if (mismatch)
-          TextButton.icon(onPressed: () => _emailJay(_emailDetails(row)),
-            icon: const Icon(Icons.email_outlined), label: const Text('Email Jay about discrepancy')),
+          TextButton.icon(onPressed: _updatingDates.contains(row.date) ? null : () => _emailManager(_emailDetails(row)),
+            icon: const Icon(Icons.email_outlined), label: const Text('Email manager about discrepancy')),
       ]),
     ));
   }
@@ -217,6 +289,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       _checkedScan = false;
       _payrollRows = [];
       _payrollStatuses = {};
+      _updatedRows.clear();
       _scanBase = {};
       _scanAllocated = {};
       _scanDuties = {};
@@ -326,7 +399,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         for (final (value, label) in [
           ('confirmed', 'Confirm on timesheet'), ('denied', 'Deny entry'),
           ('amended', 'Amend overtime minutes'), ('pending', 'Keep pending until next Tuesday'),
-          ('manager', 'Email Jay'),
+          ('manager', 'Email manager'),
         ])
           ListTile(title: Text(label), onTap: () => Navigator.pop(context, value)),
       ])),
@@ -359,7 +432,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       if (mounted && amendment != null) await _save(entry, action, amendment);
     } else if (action == 'pending' || action == 'manager') {
       if (action == 'manager') {
-        await _emailJay('${displayDate(entry.duty.date)}\n'
+        await _emailManager('${displayDate(entry.duty.date)}\n'
             'Timesheet: not confirmed against this recorded overtime.\n'
             'Roster Buddy: booked ${entry.booking.bookOn}–${entry.booking.bookOff}, '
             'recorded ${entry.duty.bookOn}–${entry.duty.bookOff}, '
@@ -587,14 +660,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             const SizedBox(height: 12),
             Text('Payroll timesheet entries',
                 style: Theme.of(context).textTheme.titleMedium),
-            const Text('Compare the payroll timesheet with your recorded duties. Check differences before emailing Jay.'),
+            const Text('Compare the payroll timesheet with your recorded duties. Check differences before emailing your manager.'),
             if (_discrepancies.isNotEmpty)
               OutlinedButton.icon(
-                onPressed: () => _emailJay(_payrollRows
+                onPressed: _updatingDates.isNotEmpty ? null : () => _emailManager(_payrollRows
                     .where((row) => _discrepancies.contains(_rowId(row)))
                     .map(_emailDetails).join('\n\n')),
                 icon: const Icon(Icons.email_outlined),
-                label: const Text('Email Jay all discrepancies'),
+                label: const Text('Email manager all discrepancies'),
               ),
             for (final row in _payrollRows) _comparisonCard(row),
             for (final date in _unreadAttendanceDates) _unreadAttendanceCard(date),

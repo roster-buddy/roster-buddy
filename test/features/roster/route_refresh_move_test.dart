@@ -25,17 +25,17 @@ void main() {
     expect(valid(DateTime(2026, 12, 15)), isTrue);
   });
 
-  test('email is addressed directly to Jason and requests authorisation', () {
+  test('email is addressed to the configured manager and requests authorisation', () {
     final uri = RouteRefreshMove.email(original: original,
-        proposed: DateTime(2026, 12, 15), today: today, driverDetails: 'Driver Number: 1234');
+        proposed: DateTime(2026, 12, 15), today: today, driverDetails: 'Driver Number: 1234', recipient: 'manager@example.com');
     expect(uri.scheme, 'mailto');
-    expect(uri.path.toLowerCase(), 'jason.smith2@wmtrains.co.uk');
-    expect(uri.queryParameters['body'], contains('Hi Jason'));
+    expect(uri.path.toLowerCase(), 'manager@example.com');
+    expect(uri.queryParameters['body'], contains('Hi,'));
     expect(uri.queryParameters['body'], contains('15/12/2026'));
     expect(uri.queryParameters['body'], contains('authorise'));
     expect(uri.queryParameters['body'], contains('annual leave is to remain unchanged'));
     expect(() => RouteRefreshMove.email(original: original,
-        proposed: DateTime(2026, 12, 12), today: today, driverDetails: ''),
+        proposed: DateTime(2026, 12, 12), today: today, driverDetails: '', recipient: 'manager@example.com'),
         throwsArgumentError);
   });
 }
