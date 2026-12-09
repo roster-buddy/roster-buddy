@@ -69,6 +69,32 @@ void main() {
     expect(duty(date, '13:00', '21:45', turn: '216').displayTurnLabel, 'Turn 216');
   });
 
+  test('extended Spare times match without a separate O code only when both clocks agree', () {
+    final base = duty(date, '13:00', '21:45', turn: '219',
+        source: RosterSource.baseRoster);
+    final allocation = duty(date, '13:37', '23:11', turn: '209',
+        source: RosterSource.sevenDay);
+    expect(matchesExtendedSpareTimes(allocation, base, allocation,
+        payrollOn: '13:37', payrollOff: '23:11'), isTrue);
+    expect(measurePayTurn(allocation, base, allocation).overtime, 49);
+    expect(matchesExtendedSpareTimes(allocation, base, allocation,
+        payrollOn: '13:37', payrollOff: '23:10'), isFalse);
+    expect(matchesExtendedSpareTimes(allocation, base, allocation,
+        payrollOn: '13:36', payrollOff: '23:11'), isFalse);
+    final rest = Duty(date: date, source: RosterSource.baseRoster,
+        dutyType: DutyType.restDay);
+    expect(matchesExtendedSpareTimes(allocation, rest, allocation,
+        payrollOn: '13:37', payrollOff: '23:11'), isFalse);
+    expect(matchesExtendedSpareTimes(allocation, base.copyWith(turnNumber: '209'), allocation,
+        payrollOn: '13:37', payrollOff: '23:11'), isFalse);
+    final rdw = allocation.copyWith(remarks: 'Rest Day Worked (RDW)');
+    expect(matchesExtendedSpareTimes(rdw, base, allocation,
+        payrollOn: '13:37', payrollOff: '23:11'), isFalse);
+    final short = duty(date, '13:37', '21:00');
+    expect(matchesExtendedSpareTimes(short, base, short,
+        payrollOn: '13:37', payrollOff: '21:00'), isFalse);
+  });
+
   test('Home rollover timer stays below browser delay limits after payday', () {
     final now = DateTime(2026, 12, 5, 9, 38);
     final period = PayPeriod.shownOnHome(now);

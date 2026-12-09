@@ -227,6 +227,18 @@ measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
       restDay: restDay, sunday: sunday, overtime: overtime);
 }
 
+/// Extended Spare allocations can be printed as ordinary planned time without
+/// a separate overtime code. Match the complete shift, never infer RDW or pay
+/// from duration alone. This checks the recorded times, not payment receipt.
+bool matchesExtendedSpareTimes(Duty duty, Duty? base, Duty? allocation,
+    {required String payrollOn, required String payrollOff}) {
+  if (base?.isSpare != true || confirmedPayrollAttendance(duty) != null ||
+      !duty.dutyType.countsAsWorking || payrollOn == payrollOff ||
+      duty.bookOn != payrollOn || duty.bookOff != payrollOff) return false;
+  final pay = measurePayTurn(duty, base, allocation);
+  return !pay.restDay && !pay.sunday && pay.overtime > 0;
+}
+
 PayTurn calculatePayTurn(Duty duty, Duty? base, Duty? allocation, PayRates rates) {
   final (:baseline, :allocated, :actual, :restDay, :sunday, :overtime) =
       measurePayTurn(duty, base, allocation);
