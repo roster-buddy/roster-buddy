@@ -52,6 +52,43 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   Map<String, Duty> _scanDuties = {};
   final _discrepancies = <String>{};
   bool _rosterChecked = false;
+  List<String> _unreadAttendanceDates = [];
+
+  Widget _unreadAttendanceCard(String date) => Card(child: Padding(
+    padding: const EdgeInsets.all(12),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${displayDate(DateTime.parse(date))} · Check missing payroll entry',
+          style: Theme.of(context).textTheme.titleMedium),
+      const Text('The date was read, but no overtime or RDW attendance was recognised. Check the original timesheet before contacting Jay.'),
+      const SizedBox(height: 8),
+      const Text('Timesheet: No readable overtime/RDW entry'),
+      const SizedBox(height: 4),
+      const Text('Roster Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
+      Text(_rosterText(date)),
+      TextButton.icon(
+        icon: const Icon(Icons.email_outlined),
+        label: const Text('Verify missing entry and email Jay'),
+        onPressed: () async {
+          final verified = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Check the original timesheet'),
+              content: const Text('Have you checked that the overtime or rest-day working is genuinely missing from the original payroll timesheet, rather than missed by the scanner?'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Not yet')),
+                FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, open email')),
+              ],
+            ),
+          );
+          if (verified == true && mounted) {
+            await _emailJay('${displayDate(DateTime.parse(date))}\n'
+                'Timesheet: overtime or rest-day working missing (checked against original).\n'
+                'Roster Buddy:\n${_rosterText(date)}');
+          }
+        },
+      ),
+    ]),
+  ));
 
   String _rowId(TimesheetAttendanceRow row) =>
       '${row.date}|${row.type}|${row.plannedOn}|${row.plannedOff}|${row.workedOn}|${row.workedOff}';
@@ -185,6 +222,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       _scanDuties = {};
       _discrepancies.clear();
       _rosterChecked = false;
+      _unreadAttendanceDates = [];
       if (reload) _entries = _load();
     });
     try {
@@ -387,7 +425,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           statuses[_rowId(candidates.single)] = 'Confirmed against recorded overtime';
         }
       }
-      final dates = rows.map((row) => row.date).toList()..sort();
+      final readDates = <String>{
+        for (final row in rows) row.date,
+        for (final page in pages) ...timesheetReadDates(page.fullText),
+        for (final page in pages) ...timesheetReadDates(timesheetGeometryText(page)),
+        for (final page in pages)
+          ...timesheetReadDates(SmartScanPageTextReconstructor.reconstruct(page)),
+      };
+      final dates = readDates.toList()..sort();
+      final unreadAttendanceDates = <String>[];
       Map<String, Duty> base = {};
       Map<String, Duty> allocated = {};
       Map<String, Duty> duties = {};
@@ -403,6 +449,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             },
           );
           rosterChecked = true;
+          for (final date in dates) {
+            final duty = duties[date];
+            if (duty == null || !dutyFinishedAt(duty, DateTime.now()) ||
+                rows.any((row) => row.date == date)) continue;
+            final pay = measurePayTurn(duty, base[date], allocated[date]);
+            if (pay.restDay || pay.overtime > 0) unreadAttendanceDates.add(date);
+          }
+          unreadAttendanceDates.sort((a, b) => b.compareTo(a));
           for (final row in rows) {
             final id = _rowId(row);
             if (rows.where((other) => other.date == row.date).length > 1) {
@@ -443,12 +497,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         } catch (_) {
           rosterChecked = false;
           discrepancies.clear();
+          unreadAttendanceDates.clear();
         }
       }
       final summary = rows.isEmpty
           ? 'No overtime or rest-day working rows could be read. Check the original or upload a clearer scan; this does not mean there is no overtime.'
           : '${overtime.length} overtime and ${restDays.length} rest-day working rows found. '
             '${discrepancies.length} discrepancies. $matched overtime confirmed automatically.'
+            '${unreadAttendanceDates.isEmpty ? '' : ' ${unreadAttendanceDates.length} dates need original-sheet verification.'}'
             '${rosterChecked ? '' : ' Roster lookup unavailable.'}';
       if (mounted) setState(() {
         _scanSummary = summary;
@@ -459,6 +515,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         _scanAllocated = allocated;
         _scanDuties = duties;
         _rosterChecked = rosterChecked;
+        _unreadAttendanceDates = unreadAttendanceDates;
         _discrepancies..clear()..addAll(discrepancies);
       });
       _notice(summary);
@@ -526,7 +583,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                   trailing: const Icon(Icons.chevron_right),
                 ),
               ),
-          if (_payrollRows.isNotEmpty) ...[
+          if (_payrollRows.isNotEmpty || _unreadAttendanceDates.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text('Payroll timesheet entries',
                 style: Theme.of(context).textTheme.titleMedium),
@@ -540,6 +597,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                 label: const Text('Email Jay all discrepancies'),
               ),
             for (final row in _payrollRows) _comparisonCard(row),
+            for (final date in _unreadAttendanceDates) _unreadAttendanceCard(date),
           ],
           const SizedBox(height: 16),
         ],

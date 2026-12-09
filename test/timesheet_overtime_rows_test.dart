@@ -42,6 +42,29 @@ Thursday 04/02/27 08:00 16:00 08.00 O 08:00 15:00 07.00
     expect(mergeTimesheetRows([rows.first, rows.first]).length, 1);
   });
 
+  test('recognises all overtime and RW rows in a four-week layout', () {
+    final text = '''
+Monday 01/02/27 13:59 22:44 08.75 0 13:59 23:25 09.43
+Wednesday 03/02/27 00:00 00:00 00.00 RW 13:37 23:11 09.57
+Friday 05/02/27 04:48 12:10 07.37 o 04:48 13:10 08.37
+Saturday 06/02/27 05:28 14:13 08.75 O 05:28 14:27 08.98
+Tuesday 09/02/27 00:00 00:00 00.00 RW 05:04 13:54 08.83
+Wednesday 10/02/27 13:37 22:22 08.75 O 13:37 23:11 09.57
+Friday 12/02/27 00:00 00:00 00.00 RW 13:16 22:18 09.03
+Monday 15/02/27 15:11 23:56 08.75 0 15:11 01:00 09.82
+Tuesday 16/02/27 15:11 23:56 08.75 O 15:11 01:11 10.00
+Wednesday 17/02/27 00:00 00:00 00.00 RW 05:16 14:08 08.87
+Thursday 18/02/27 00:00 00:00 00.00 RW 08:11 17:10 08.98
+Friday 19/02/27 08:00 16:00 08.00
+''';
+    final rows = timesheetAttendanceRows(text).toList();
+    final overtime = rows.where((row) => row.type == 'O');
+    expect(overtime.length, 6);
+    expect(overtime.fold<int>(0, (total, row) => total + timesheetExtraMinutes(row)), 303);
+    expect(rows.where((row) => row.type == 'RW').length, 5);
+    expect(timesheetReadDates(text).length, 12);
+  });
+
   test('Tuesday follows the date, including when the date is Tuesday', () {
     expect(followingTuesday(DateTime(2026, 12, 7)), DateTime(2026, 12, 8));
     expect(followingTuesday(DateTime(2026, 12, 8)), DateTime(2026, 12, 15));

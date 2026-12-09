@@ -117,6 +117,22 @@ List<TimesheetAttendanceRow> mergeTimesheetRows(
   return byTimes.values.toList()..sort((a, b) => b.date.compareTo(a.date));
 }
 
+/// Dates whose printed planned-time fields were read, including ordinary
+/// working days. Absence of an attendance row is not proof of missing pay.
+Set<String> timesheetReadDates(String text) {
+  final pattern = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s+'
+      r'\d{2}:[0-5]\d\s+\d{2}:[0-5]\d\s+\d{1,2}[.,]\d{2}');
+  final dates = <String>{};
+  for (final match in pattern.allMatches(text)) {
+    final year = match[3]!;
+    final value = '${year.length == 2 ? '20$year' : year}-${match[2]}-${match[1]}';
+    final date = DateTime.tryParse(value);
+    if (date != null && date.day == int.parse(match[1]!) &&
+        date.month == int.parse(match[2]!)) dates.add(value);
+  }
+  return dates;
+}
+
 DateTime followingTuesday(DateTime date) {
   final days = (DateTime.tuesday - date.weekday + 7) % 7;
   return DateTime(date.year, date.month, date.day + (days == 0 ? 7 : days));
