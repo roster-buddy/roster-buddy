@@ -154,7 +154,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   bool _canUpdate(TimesheetAttendanceRow row) {
     final duty = _scanDuties[row.date];
-    if (duty == null || _updatedRows.contains(_rowId(row))) return false;
+    if (!_rosterChecked || !_discrepancies.contains(_rowId(row)) ||
+        row.type == 'O?' || _payrollRows.where((other) => other.date == row.date).length != 1 ||
+        duty == null || _updatedRows.contains(_rowId(row))) return false;
     final pay = measurePayTurn(duty, _scanBase[row.date], _scanAllocated[row.date]);
     if (row.type == 'RW' && duty.dutyType == DutyType.restDay) {
       return _scanBase[row.date]?.dutyType == DutyType.restDay;
@@ -213,6 +215,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             booked?.bookOff == row.plannedOff && pay.overtime == timesheetExtraMinutes(row)));
       setState(() {
         _scanDuties[row.date] = saved;
+        _scanBase.remove(row.date);
+        _scanAllocated.remove(row.date);
         if (base[row.date] != null) _scanBase[row.date] = base[row.date]!;
         if (allocated[row.date] != null) _scanAllocated[row.date] = allocated[row.date]!;
         _updatedRows.add(_rowId(row));
