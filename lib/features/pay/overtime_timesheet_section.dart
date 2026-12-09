@@ -55,15 +55,18 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   final _discrepancies = <String>{};
   bool _rosterChecked = false;
   List<String> _unreadAttendanceDates = [];
+  Map<String, ({String on, String off})> _readPlanned = {};
 
   Widget _unreadAttendanceCard(String date) => Card(child: Padding(
     padding: const EdgeInsets.all(12),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('${displayDate(DateTime.parse(date))} · Check missing payroll entry',
+      Text('${displayDate(DateTime.parse(date))} · Payroll overtime not separately confirmed',
           style: Theme.of(context).textTheme.titleMedium),
-      const Text('The date was read, but no overtime or RDW attendance was recognised. Check the original timesheet before contacting your manager.'),
+      const Text('No separate overtime or RDW code was recognised. Allocated longer Spare duties can appear in Planned Time without an O code. This does not establish that payment is missing.'),
       const SizedBox(height: 8),
-      const Text('Timesheet: No readable overtime/RDW entry'),
+      Text(_readPlanned[date] == null
+          ? 'Timesheet: No readable overtime/RDW entry'
+          : 'Timesheet planned: ${_readPlanned[date]!.on}–${_readPlanned[date]!.off} · no separate attendance recognised'),
       const SizedBox(height: 4),
       const Text('Roster Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
       Text(_rosterText(date)),
@@ -84,7 +87,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           );
           if (verified == true && mounted) {
             await _emailManager('${displayDate(DateTime.parse(date))}\n'
-                'Timesheet: overtime or rest-day working missing (checked against original).\n'
+                'Timesheet: no separate overtime or rest-day working entry (checked against original). Please confirm payment.\n'
                 'Roster Buddy:\n${_rosterText(date)}');
           }
         },
@@ -114,8 +117,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     final allocated = _scanAllocated[date];
     if (duty == null) return 'No Roster Buddy entry for this date';
     final pay = measurePayTurn(duty, base, allocated);
+    final confirmedBooking = confirmedPayrollBooking(duty);
     return 'Base: ${_span(base)}\n'
         'Booked: ${_span(allocated ?? base)}\n'
+        '${confirmedBooking == null ? '' : 'Confirmed payroll baseline: ${confirmedBooking.on}–${confirmedBooking.off}\n'}'
         'Recorded: ${_span(duty)}\n'
         'Overtime: ${pay.overtime} min · RDW: ${pay.restDay ? 'Yes' : 'No'}'
         '${duty.rawText == 'edited_times' ? '' : '\nRecorded times may be rostered rather than manually confirmed.'}';
@@ -154,16 +159,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   bool _canUpdate(TimesheetAttendanceRow row) {
     final duty = _scanDuties[row.date];
-    if (!_rosterChecked || !_discrepancies.contains(_rowId(row)) ||
-        row.type == 'O?' || _payrollRows.where((other) => other.date == row.date).length != 1 ||
-        duty == null || _updatedRows.contains(_rowId(row))) return false;
-    final pay = measurePayTurn(duty, _scanBase[row.date], _scanAllocated[row.date]);
-    if (row.type == 'RW' && duty.dutyType == DutyType.restDay) {
-      return _scanBase[row.date]?.dutyType == DutyType.restDay;
-    }
-    return duty.dutyType.countsAsWorking &&
-        pay.restDay == (row.type == 'RW') &&
-        (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff);
+    if (!_rosterChecked ||
+        (!_discrepancies.contains(_rowId(row)) && row.type != 'O?') ||
+        _payrollRows.where((other) => other.date == row.date).length != 1 ||
+        duty == null || _updatedRows.contains(_rowId(row)) ||
+        duty.date.weekday == DateTime.sunday ||
+        !dutyFinishedAt(duty.copyWith(bookOn: row.workedOn, bookOff: row.workedOff), DateTime.now())) return false;
+    return duty.dutyType.countsAsWorking ||
+        (row.type == 'RW' && duty.dutyType == DutyType.restDay);
   }
 
   Future<void> _updateRecordedDuty(TimesheetAttendanceRow row) async {
@@ -184,17 +187,17 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         return;
       }
       final service = ManualDutyService();
-      if (row.type == 'RW' && original.dutyType == DutyType.restDay &&
-          base[row.date]?.dutyType == DutyType.restDay) {
-        await service.saveRestDayWorked(date: date,
+      final remarks = withConfirmedPayrollAttendance(original.remarks ?? '',
+          row.type, plannedOn: row.plannedOn, plannedOff: row.plannedOff);
+      if (row.type == 'RW' && original.dutyType == DutyType.restDay) {
+        await service.saveManualChange(date: date, dutyType: DutyType.working,
           turnNumber: allocated[row.date]?.turnNumber ?? original.turnNumber ?? '',
-          bookOn: row.workedOn, bookOff: row.workedOff, originalDuty: original);
-      } else if (original.dutyType.countsAsWorking &&
-          measurePayTurn(original, base[row.date], allocated[row.date]).restDay == (row.type == 'RW')) {
+          bookOn: row.workedOn, bookOff: row.workedOff,
+          remarks: remarks, originalDuty: original);
+      } else if (original.dutyType.countsAsWorking) {
         await service.saveEditedDuty(date: date,
           turnNumber: original.turnNumber ?? '', bookOn: row.workedOn,
-          bookOff: row.workedOff, remarks: original.remarks ?? '',
-          originalDuty: original);
+          bookOff: row.workedOff, remarks: remarks, originalDuty: original);
       } else {
         _notice('The duty type needs manual review before updating.');
         return;
@@ -209,10 +212,11 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         return;
       }
       final pay = measurePayTurn(saved, base[row.date], allocated[row.date]);
+      final confirmedBooking = confirmedPayrollBooking(saved);
       final booked = allocated[row.date] ?? base[row.date];
       final matches = pay.restDay == (row.type == 'RW') &&
-          (row.type == 'RW' || (booked?.bookOn == row.plannedOn &&
-            booked?.bookOff == row.plannedOff && pay.overtime == timesheetExtraMinutes(row)));
+          (row.type == 'RW' || ((confirmedBooking?.on ?? booked?.bookOn) == row.plannedOn &&
+            (confirmedBooking?.off ?? booked?.bookOff) == row.plannedOff && pay.overtime == timesheetExtraMinutes(row)));
       setState(() {
         _scanDuties[row.date] = saved;
         _scanBase.remove(row.date);
@@ -262,8 +266,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: _updatedRows.contains(id),
-            title: const Text('Timesheet correct — update Roster Buddy now'),
-            subtitle: const Text('Use the payroll worked times; keep the original roster booking.'),
+            title: Text(row.type == 'O?'
+                ? 'I checked the original O code — update Roster Buddy now'
+                : 'Timesheet correct — update Roster Buddy now'),
+            subtitle: const Text('Correct worked times, RDW classification and payroll overtime baseline; keep original roster sheets.'),
             onChanged: _updatedRows.contains(id) || _updatingDates.contains(row.date) || _scanning
                 ? null : (checked) { if (checked == true) _updateRecordedDuty(row); },
           ),
@@ -300,6 +306,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       _discrepancies.clear();
       _rosterChecked = false;
       _unreadAttendanceDates = [];
+      _readPlanned = {};
       if (reload) _entries = _load();
     });
     try {
@@ -502,8 +509,19 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           statuses[_rowId(candidates.single)] = 'Confirmed against recorded overtime';
         }
       }
+      final plannedReadings = <String, Set<({String on, String off})>>{};
+      for (final page in pages) {
+        for (final reading in [page.fullText, timesheetGeometryText(page),
+          SmartScanPageTextReconstructor.reconstruct(page), page.alternateText,
+          ...page.additionalReadings]) {
+          for (final item in timesheetPlannedRows(reading)) {
+            plannedReadings.putIfAbsent(item.date, () => {}).add((on: item.on, off: item.off));
+          }
+        }
+      }
       final readDates = <String>{
         for (final row in rows) row.date,
+        ...plannedReadings.keys,
         for (final page in pages) ...timesheetReadDates(page.fullText),
         for (final page in pages) ...timesheetReadDates(timesheetGeometryText(page)),
         for (final page in pages)
@@ -556,7 +574,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                 differences.add('Worked times differ');
               }
               if (row.type == 'O') {
-                if (booking?.bookOn != row.plannedOn || booking?.bookOff != row.plannedOff) {
+                final confirmedBooking = confirmedPayrollBooking(duty);
+                if ((confirmedBooking?.on ?? booking?.bookOn) != row.plannedOn ||
+                    (confirmedBooking?.off ?? booking?.bookOff) != row.plannedOff) {
                   differences.add('Booked times differ');
                 }
                 if (pay.overtime != timesheetExtraMinutes(row)) {
@@ -593,6 +613,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         _scanDuties = duties;
         _rosterChecked = rosterChecked;
         _unreadAttendanceDates = unreadAttendanceDates;
+        _readPlanned = {for (final item in plannedReadings.entries)
+          if (item.value.length == 1) item.key: item.value.single};
         _discrepancies..clear()..addAll(discrepancies);
       });
       _notice(summary);

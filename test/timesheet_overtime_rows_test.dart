@@ -65,6 +65,13 @@ Friday 19/02/27 08:00 16:00 08.00
     expect(timesheetReadDates(text).length, 12);
   });
 
+  test('reads planned time without treating it as an explicit overtime code', () {
+    const row = 'Tuesday 01/12/26 13:37 23:11 09.57';
+    expect(timesheetAttendanceRows(row), isEmpty);
+    expect(timesheetPlannedRows(row).single,
+        (date: '2026-12-01', on: '13:37', off: '23:11'));
+  });
+
   test('Tuesday follows the date, including when the date is Tuesday', () {
     expect(followingTuesday(DateTime(2026, 12, 7)), DateTime(2026, 12, 8));
     expect(followingTuesday(DateTime(2026, 12, 8)), DateTime(2026, 12, 15));

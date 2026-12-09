@@ -149,6 +149,30 @@ void main() {
     expect(edited.gross, 5000 + rates.restDay);
   });
 
+  test('confirmed payroll corrects historical classification and baseline', () {
+    final day = DateTime(2026, 11, 11);
+    final normal = duty(day, '04:45', '13:30');
+    final allocated = duty(day, '05:16', '14:08');
+    final rdw = allocated.copyWith(remarks: withConfirmedPayrollAttendance(
+        'Existing notes', 'RW', plannedOn: '00:00', plannedOff: '00:00'));
+    final corrected = calculatePayTurn(rdw, normal, allocated, rates);
+    expect(corrected.restDay, isTrue);
+    expect(corrected.overtimeMinutes, 0);
+    expect(corrected.flatPay, rates.restDay);
+    final rest = Duty(date: day, source: RosterSource.baseRoster, dutyType: DutyType.restDay);
+    final worked = duty(day, '15:11', '01:11');
+    final overtime = worked.copyWith(remarks: withConfirmedPayrollAttendance(
+        'Rest Day Worked (RDW)', 'O', plannedOn: '15:11', plannedOff: '23:56'));
+    final correctedOvertime = calculatePayTurn(overtime, rest, worked, rates);
+    expect(correctedOvertime.restDay, isFalse);
+    expect(correctedOvertime.overtimeMinutes, 75);
+    expect(correctedOvertime.flatPay, 0);
+    expect(confirmedPayrollBooking(overtime), (on: '15:11', off: '23:56'));
+    expect(withConfirmedPayrollAttendance(rdw.remarks!, 'O',
+        plannedOn: '15:11', plannedOff: '23:56'),
+        'Existing notes\n[PAYROLL:O:15:11-23:56]');
+  });
+
   test('scheduled RDW is visible in forecasts but not completed pay or worked count', () {
     final day = DateTime(2026, 12, 14);
     final allocated = duty(day, '05:04', '13:54',

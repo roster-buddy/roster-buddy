@@ -133,6 +133,19 @@ Set<String> timesheetReadDates(String text) {
   return dates;
 }
 
+Iterable<({String date, String on, String off})> timesheetPlannedRows(String text) sync* {
+  final pattern = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s+'
+      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\d{1,2}[.,]\d{2}');
+  for (final match in pattern.allMatches(text)) {
+    final year = match[3]!;
+    final date = '${year.length == 2 ? '20$year' : year}-${match[2]}-${match[1]}';
+    final parsed = DateTime.tryParse(date);
+    if (parsed == null || parsed.day != int.parse(match[1]!) ||
+        parsed.month != int.parse(match[2]!)) continue;
+    yield (date: date, on: match[4]!, off: match[5]!);
+  }
+}
+
 DateTime followingTuesday(DateTime date) {
   final days = (DateTime.tuesday - date.weekday + 7) % 7;
   return DateTime(date.year, date.month, date.day + (days == 0 ? 7 : days));

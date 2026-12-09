@@ -172,24 +172,51 @@ int? dutyMinutes(Duty? duty, {bool preferRostered = false}) {
   return rostered != null && rostered > 0 ? rostered : null;
 }
 
+// A driver-confirmed payroll correction belongs to the personal duty record.
+final _confirmedPayrollPattern = RegExp(
+    r'\[PAYROLL:(RW|O:(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d)\]');
+
+String? confirmedPayrollAttendance(Duty? duty) =>
+    _confirmedPayrollPattern.allMatches(duty?.remarks ?? '').lastOrNull?.group(1);
+
+String withConfirmedPayrollAttendance(String remarks, String type,
+    {required String plannedOn, required String plannedOff}) {
+  final notes = remarks.replaceAll(_confirmedPayrollPattern, '').trim();
+  final tag = type == 'RW' ? 'RW' : 'O:$plannedOn-$plannedOff';
+  return '${notes.isEmpty ? '' : '$notes\n'}[PAYROLL:$tag]';
+}
+
+({String on, String off})? confirmedPayrollBooking(Duty? duty) {
+  final code = confirmedPayrollAttendance(duty);
+  if (code == null || !code.startsWith('O:')) return null;
+  final times = code.substring(2).split('-');
+  return (on: times[0], off: times[1]);
+}
+
 ({int? baseline, int? allocated, int? actual, bool restDay, bool sunday, int overtime})
 measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
   final working = duty.dutyType.countsAsWorking;
   final sunday = working && duty.date.weekday == DateTime.sunday;
-  final restDay =
-      working &&
-      duty.date.weekday <= DateTime.friday &&
-      (base?.dutyType == DutyType.restDay ||
-          (duty.remarks ?? '').toUpperCase().contains('(RDW)'));
+  final payroll = confirmedPayrollAttendance(duty);
+  final payrollBooking = confirmedPayrollBooking(duty);
+  final restDay = working && !sunday &&
+      (payroll == 'RW' || (payroll == null &&
+          duty.date.weekday <= DateTime.friday &&
+          (base?.dutyType == DutyType.restDay ||
+              (duty.remarks ?? '').toUpperCase().contains('(RDW)'))));
   final spare =
       base?.isSpare == true;
   final bookedDuty = restDay
       ? (allocation?.dutyType.countsAsWorking == true ? allocation : null)
       : allocation ?? base;
   final allocated = dutyMinutes(bookedDuty);
-  final baseline = !restDay && spare
-      ? dutyMinutes(base, preferRostered: true)
-      : allocated;
+  final payrollMinutes = payrollBooking == null ? null
+      : ((_timeMinutes(payrollBooking.off)! - _timeMinutes(payrollBooking.on)! + 1440) % 1440);
+  final baseline = payrollMinutes != null && payrollMinutes > 0
+      ? payrollMinutes
+      : !restDay && spare
+          ? dutyMinutes(base, preferRostered: true)
+          : allocated;
   final actual = dutyMinutes(duty);
   final overtime =
       working && !sunday && baseline != null && actual != null
