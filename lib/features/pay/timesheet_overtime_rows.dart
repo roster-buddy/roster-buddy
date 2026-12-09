@@ -1,3 +1,5 @@
+import '../smart_scan/smart_scan_result.dart';
+
 typedef TimesheetOvertimeRow = ({
   String date,
   String plannedOn,
@@ -46,24 +48,73 @@ Iterable<TimesheetAttendanceRow> timesheetAttendanceRows(String text) sync* {
         '$clock\\s+$clock' +
         r'\s+\d{1,2}[.,]\d{2}\s+' +
         '(?:$clock\\s+$clock\\s+\\d{1,2}[.,]\\d{2}\\s+)?' +
-        r'(O|RW)\s+' +
+        r'(O|0|RW)?\s*' +
         '$clock\\s+$clock',
+    caseSensitive: false,
   );
   for (final line in text.split('\n')) {
     for (final m in pattern.allMatches(line)) {
       final year = m[3]!;
       final date = DateTime.tryParse('${year.length == 2 ? '20$year' : year}-${m[2]}-${m[1]}');
       if (date == null || date.day != int.parse(m[1]!) || date.month != int.parse(m[2]!)) continue;
+      final code = m[8]?.toUpperCase();
+      final planned = timesheetDuration(m[4]!, m[5]!);
+      final worked = timesheetDuration(m[9]!, m[10]!);
+      // OCR commonly reads the isolated letter O as digit zero. Never
+      // interpret an untimed rest day as overtime or infer a missing code
+      // without clearly longer worked times.
+      if (code != 'RW' && (planned == 0 || worked <= planned)) continue;
+      if (code == 'RW' && (planned != 0 || worked == 0)) continue;
       yield (
         date: '${year.length == 2 ? '20$year' : year}-${m[2]}-${m[1]}',
         plannedOn: m[4]!,
         plannedOff: m[5]!,
         workedOn: m[9]!,
         workedOff: m[10]!,
-        type: m[8]!,
+        type: code == 'RW' ? 'RW' : code == null ? 'O?' : 'O',
       );
     }
   }
+}
+
+/// Group OCR cells by their vertical centres, using the printed text height
+/// rather than a fixed pixel tolerance (screenshots have different scales).
+String timesheetGeometryText(SmartScanResult page) {
+  final cells = page.lines.where((line) => line.text.trim().isNotEmpty).toList();
+  double centre(SmartScanTextLine line) => (line.top + line.bottom) / 2;
+  cells.sort((a, b) => centre(a).compareTo(centre(b)));
+  final rows = <List<SmartScanTextLine>>[];
+  for (final cell in cells) {
+    final height = cell.bottom - cell.top;
+    if (rows.isNotEmpty) {
+      final anchor = rows.last.first;
+      final tolerance = ((anchor.bottom - anchor.top) + height) * 0.23;
+      if ((centre(cell) - centre(anchor)).abs() <= tolerance) {
+        rows.last.add(cell);
+        continue;
+      }
+    }
+    rows.add([cell]);
+  }
+  return rows.map((row) {
+    row.sort((a, b) => a.left.compareTo(b.left));
+    return row.map((cell) => cell.text.trim()).join(' ');
+  }).join('\n');
+}
+
+/// Prefer an explicitly recognised code over an inferred code with identical
+/// times; retain conflicting times as separate readings for manual review.
+List<TimesheetAttendanceRow> mergeTimesheetRows(
+    Iterable<TimesheetAttendanceRow> rows) {
+  final byTimes = <String, TimesheetAttendanceRow>{};
+  for (final row in rows) {
+    final key = '${row.date}|${row.plannedOn}|${row.plannedOff}|'
+        '${row.workedOn}|${row.workedOff}';
+    if (!byTimes.containsKey(key) || byTimes[key]!.type == 'O?') {
+      byTimes[key] = row;
+    }
+  }
+  return byTimes.values.toList()..sort((a, b) => b.date.compareTo(a.date));
 }
 
 DateTime followingTuesday(DateTime date) {

@@ -28,6 +28,20 @@ Thursday 04/02/27 08:00 16:00 08.00 AL
     expect(timesheetExtraMinutes(rows.last), 60);
   });
 
+  test('recovers OCR zero for overtime and marks missing codes as uncertain', () {
+    final rows = timesheetAttendanceRows('''
+Monday 01/02/27 15:11 23:56 08.75 0 15:11 01:00 09.82
+Tuesday 02/02/27 08:00 16:00 08.00 08:00 17:00 09.00
+Wednesday 03/02/27 00:00 00:00 00.00 0 08:00 17:00 09.00
+Thursday 04/02/27 08:00 16:00 08.00 O 08:00 15:00 07.00
+''').toList();
+    expect(rows.length, 2);
+    expect(rows.first.type, 'O');
+    expect(rows.last.type, 'O?');
+    expect(timesheetExtraMinutes(rows.first), 64);
+    expect(mergeTimesheetRows([rows.first, rows.first]).length, 1);
+  });
+
   test('Tuesday follows the date, including when the date is Tuesday', () {
     expect(followingTuesday(DateTime(2026, 12, 7)), DateTime(2026, 12, 8));
     expect(followingTuesday(DateTime(2026, 12, 8)), DateTime(2026, 12, 15));
