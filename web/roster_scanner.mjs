@@ -1920,7 +1920,35 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
     if (active === session) active = null;
   }
 }
+// Fast text-only preflight: never loads OCR and never sends searchable job
+// cards to the cloud. An incomplete or non-job-card PDF uses the normal path.
+export async function readSearchableJobCardPdf(bytes) {
+  if (!bytes.length || bytes.length > 40 * 1024 * 1024) return null;
+  let task;
+  try {
+    task = await loadPdf(bytes, new URL(VENDOR, document.baseURI));
+    const pdf = await task.promise;
+    if (pdf.numPages < 1 || pdf.numPages > 60) return null;
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      try {
+        const {items} = await page.getTextContent();
+        const text = items.map(item => item.str ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('');
+        const header = readJobCardHeader(text) ??
+          readJobCardHeader(text, positionedJobCardSummary(items, page.getViewport({scale: 1})));
+        if (!header) return null;
+        pages.push({fullText: header, lines: [], confidence: null});
+      } finally { page.cleanup(); }
+    }
+    return pages;
+  } catch (_) { return null; }
+  finally { await task?.destroy().catch(() => {}); }
+}
+
 if (typeof window !== 'undefined') {
+  window.rosterReadSearchableJobCardPdf = async bytes =>
+    JSON.stringify(await readSearchableJobCardPdf(bytes));
   window.rosterScanDocument = (...args) => scanDocument(...args).catch(error =>
     JSON.stringify({error: error?.message || 'The scanner could not read this document.'}));
   window.rosterCancelScan = cancelScan;
