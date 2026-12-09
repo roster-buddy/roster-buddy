@@ -577,6 +577,40 @@ class DutyResolver {
     return updatedAt != null && updatedAt.isBefore(activatedAt);
   }
 
+  /// Document that supplies the active base cycle for this driver's date.
+  /// Use the same activation and parsing rules as the calendar, not the
+  /// shared document date index (which also contains superseded rosters).
+  Future<String?> getBaseRosterDocumentIdForDate(DateTime date) async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return null;
+    final profile = await _supabase.from(_profileTableName)
+        .select('payroll_number, roster_number, driver_number, roster_history_start_date')
+        .eq('user_id', user.id).maybeSingle();
+    if (profile == null) return null;
+    final day = _dateOnly(date);
+    final historyStart = _rosterHistoryStart(profile);
+    if (historyStart != null && day.isBefore(historyStart)) return null;
+    final rosterNumber = _normaliseIdentifier(profile['roster_number'] ?? profile['driver_number']);
+    final cycles = await _loadBaseRosters(user.id, rosterNumber, day);
+    if (cycles.isNotEmpty) return cycles.first.documentId;
+    // Legacy imported dated duties without a cyclic activation: resolve
+    // against the signed-in driver's identity, as the calendar does.
+    final payrollNumber = _normaliseIdentifier(profile['payroll_number']);
+    if (payrollNumber == null && rosterNumber == null) return null;
+    final query = _supabase.from(_dutyTableName)
+        .select('id, document_id, $_dutyColumns')
+        .eq('duty_date', _databaseDate(day)).eq('source', 'base_roster');
+    final filter = applicableDutyFilter(payrollNumber: payrollNumber, rosterNumber: rosterNumber);
+    final rows = await (filter == null ? query : query.or(filter));
+    final candidates = rows.where((row) => matchesProfile(
+        row: row, payrollNumber: payrollNumber, rosterNumber: rosterNumber)).toList();
+    candidates.sort((first, second) {
+      final comparison = _compareDuties(_dutyFromRow(first), _dutyFromRow(second));
+      return comparison != 0 ? comparison : second['id'].toString().compareTo(first['id'].toString());
+    });
+    return candidates.isEmpty ? null : candidates.first['document_id'] as String?;
+  }
+
   Future<List<_BaseRosterCycle>> _loadBaseRosters(
     String userId, String? rosterNumber, DateTime end,
   ) async {
@@ -616,7 +650,7 @@ class DutyResolver {
         if (result.canImport) {
           starts.add(start);
           cycles.add(_BaseRosterCycle(DateTime.parse(start), result.duties,
-              activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
+              documentId: id as String, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
         }
         continue;
       }
@@ -628,7 +662,7 @@ class DutyResolver {
       if (rows.isEmpty) continue;
       starts.add(start);
       cycles.add(_BaseRosterCycle(DateTime.parse(start), rows.map(_dutyFromRow),
-          activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
+          documentId: id as String, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
           printed: false));
     }
     // A newly activated roster replaces older schedules from its start date,
@@ -1590,7 +1624,7 @@ class DutyResolverException implements Exception {
 }
 
 class _BaseRosterCycle {
-  _BaseRosterCycle(this.start, Iterable<Duty> duties, {this.activatedAt, this.printed = true}) {
+  _BaseRosterCycle(this.start, Iterable<Duty> duties, {required this.documentId, this.activatedAt, this.printed = true}) {
     var lastDay = 0;
     for (final duty in duties) {
       final offset = _dayOffset(duty.date);
@@ -1603,6 +1637,7 @@ class _BaseRosterCycle {
 
   final DateTime start;
   final DateTime? activatedAt;
+  final String documentId;
   final bool printed;
   final days = <int, Duty>{};
   late final int length;

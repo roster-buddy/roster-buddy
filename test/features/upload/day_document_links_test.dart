@@ -22,4 +22,30 @@ void main() {
     expect(opened, 1);
     expect(find.text('Open document'), findsNothing);
   });
+  testWidgets('only the active base roster is shown, amendments remain accessible', (tester) async {
+    String? opened;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayDocumentLinks(
+      date: DateTime(2026, 12, 16), compact: true,
+      loadDocuments: (_) async => [
+        {'id': 'old', 'detected_type': 'base_roster', 'original_filename': 'old.pdf'},
+        {'id': 'new', 'detected_type': 'base_roster', 'original_filename': 'new.pdf'},
+        {'id': '7day', 'detected_type': '7_day_amendment', 'original_filename': 'amendment.pdf'},
+      ],
+      loadActiveBaseDocument: (day) async {
+        expect(day, DateTime(2026, 12, 16));
+        return 'new';
+      },
+      openDocument: (row) async { opened = row['id'] as String; },
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Documents (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Base Roster'), findsOneWidget);
+    expect(find.text('old.pdf'), findsNothing);
+    expect(find.text('new.pdf'), findsOneWidget);
+    expect(find.text('7-day sheet'), findsOneWidget);
+    await tester.tap(find.text('Base Roster'));
+    await tester.pumpAndSettle();
+    expect(opened, 'new');
+  });
 }

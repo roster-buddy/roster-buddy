@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'document_opener.dart';
+import '../../core/services/duty_resolver.dart';
 
 class DayDocumentLinks extends StatefulWidget {
-  const DayDocumentLinks({required this.date, this.loadDocuments, this.openDocument, this.compact = false, super.key});
+  const DayDocumentLinks({required this.date, this.loadDocuments, this.loadActiveBaseDocument, this.openDocument, this.compact = false, super.key});
   final DateTime date;
   final bool compact;
   final Future<List<Map<String, dynamic>>> Function(DateTime)? loadDocuments;
+  final Future<String?> Function(DateTime)? loadActiveBaseDocument;
   final Future<void> Function(Map<String, dynamic>)? openDocument;
   @override
   State<DayDocumentLinks> createState() => _DayDocumentLinksState();
@@ -20,11 +22,32 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
   void initState() { super.initState(); _documents = _load(); }
 
   Future<List<Map<String, dynamic>>> _load() async {
-    if (widget.loadDocuments != null) return widget.loadDocuments!(widget.date);
-    return await Supabase.instance.client.from('roster_documents')
-        .select('id, original_filename, detected_type, storage_path, created_at')
+    if (widget.loadDocuments != null) {
+      final rows = await widget.loadDocuments!(widget.date);
+      if (widget.loadActiveBaseDocument == null) return rows;
+      final active = await widget.loadActiveBaseDocument!(widget.date);
+      return rows.where((row) => row['detected_type'] != 'base_roster' ||
+          row['id'] == active).toList();
+    }
+    final client = Supabase.instance.client;
+    const columns = 'id, original_filename, detected_type, storage_path, created_at';
+    final rows = await client.from('roster_documents')
+        .select(columns)
+        .eq('processing_status', 'processed')
         .contains('identified_dates', [widget.date.toIso8601String().substring(0, 10)])
         .order('created_at', ascending: false);
+    final active = await DutyResolver(supabase: client).getBaseRosterDocumentIdForDate(widget.date);
+    final visible = rows.where((row) => row['detected_type'] != 'base_roster' ||
+        row['id'] == active).toList();
+    // Projected roster cycles can extend beyond their initially indexed dates.
+    if (active != null && !visible.any((row) => row['id'] == active)) {
+      final base = await client.from('roster_documents').select(columns)
+          .eq('id', active).eq('processing_status', 'processed').maybeSingle();
+      if (base != null) visible.add(base);
+    }
+    visible.sort((a, b) => (b['created_at']?.toString() ?? '')
+        .compareTo(a['created_at']?.toString() ?? ''));
+    return visible;
   }
 
   Future<void> _open(Map<String, dynamic> row) async {
