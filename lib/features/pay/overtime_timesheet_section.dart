@@ -12,6 +12,7 @@ import '../../core/services/manual_duty_service.dart';
 import 'pay_store.dart';
 import 'roster_pay.dart';
 import 'timesheet_overtime_rows.dart';
+import 'timesheet_review_layout.dart';
 import '../smart_scan/smart_scan_local_engine.dart';
 import '../smart_scan/smart_scan_page_text_reconstructor.dart';
 import '../smart_scan/smart_scan_result.dart';
@@ -57,19 +58,25 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   List<String> _unreadAttendanceDates = [];
   Map<String, ({String on, String off})> _readPlanned = {};
 
-  Widget _unreadAttendanceCard(String date) => Card(child: Padding(
-    padding: const EdgeInsets.all(12),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('${displayDate(DateTime.parse(date))} · Payroll overtime not separately confirmed',
-          style: Theme.of(context).textTheme.titleMedium),
-      const Text('No separate overtime or RDW code was recognised. Allocated longer Spare duties can appear in Planned Time without an O code. This does not establish that payment is missing.'),
-      const SizedBox(height: 8),
-      Text(_readPlanned[date] == null
-          ? 'Timesheet: No readable overtime/RDW entry'
-          : 'Timesheet planned: ${_readPlanned[date]!.on}–${_readPlanned[date]!.off} · no separate attendance recognised'),
-      const SizedBox(height: 4),
-      const Text('Roster Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
-      Text(_rosterText(date)),
+  Widget _unreadAttendanceCard(String date, List<_OvertimeEntry> local) {
+    final planned = _readPlanned[date];
+    final duty = _scanDuties[date];
+    final pay = duty == null ? null : measurePayTurn(duty, _scanBase[date], _scanAllocated[date]);
+    return TimesheetReviewCard(
+      key: ValueKey('unread-$date'),
+      date: DateTime.parse(date),
+      status: 'No separate payroll confirmation',
+      group: TimesheetReviewGroup.awaiting,
+      comparisons: [
+        (label: 'Timesheet', value: planned == null ? 'No separate entry' : '${planned.on}–${planned.off}'),
+        (label: 'Roster Buddy', value: pay == null ? 'No entry' :
+            pay.restDay ? 'Rest-day working' : '${pay.overtime} min overtime'),
+      ],
+      details: [
+        const Text('A longer Spare allocation can appear in Planned Time without an O code. This does not establish that payment is missing.'),
+        const SizedBox(height: 8),
+        Text(_rosterText(date)),
+        for (final entry in local) _localReviewButton(entry),
       TextButton.icon(
         icon: const Icon(Icons.email_outlined),
         label: const Text('Verify missing entry and email manager'),
@@ -92,8 +99,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           }
         },
       ),
-    ]),
-  ));
+
+      ],
+    );
+  }
 
   String _rowId(TimesheetAttendanceRow row) =>
       '${row.date}|${row.type}|${row.plannedOn}|${row.plannedOff}|${row.workedOn}|${row.workedOff}';
@@ -244,45 +253,95 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     }
   }
 
-  Widget _comparisonCard(TimesheetAttendanceRow row) {
+  TimesheetReviewGroup _group(TimesheetAttendanceRow row) =>
+      timesheetReviewGroup(_payrollStatuses[_rowId(row)],
+          discrepancy: _discrepancies.contains(_rowId(row)),
+          rosterChecked: _rosterChecked);
+
+  Widget _localReviewButton(_OvertimeEntry entry) => TextButton.icon(
+      onPressed: _saving.contains(_key(entry.duty)) || _scanning
+          ? null : () => _review(entry),
+      icon: const Icon(Icons.rule),
+      label: const Text('Review recorded overtime'));
+
+  Widget _comparisonCard(TimesheetAttendanceRow row, List<_OvertimeEntry> local) {
     final id = _rowId(row);
     final mismatch = _discrepancies.contains(id);
     final status = _payrollStatuses[id] ?? 'Review required';
-    return Card(child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${displayDate(DateTime.parse(row.date))} · ${row.type == 'RW' ? 'Rest-day working' : 'Overtime'}',
-            style: Theme.of(context).textTheme.titleMedium),
-        Text(status, style: TextStyle(color: mismatch
-            ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurface)),
+    final group = _group(row);
+    final duty = _scanDuties[row.date];
+    final base = _scanBase[row.date];
+    final allocated = _scanAllocated[row.date];
+    final pay = duty == null ? null : measurePayTurn(duty, base, allocated);
+    final booked = allocated ?? base;
+    final confirmed = confirmedPayrollBooking(duty);
+    final isRdw = row.type == 'RW';
+    final overtime = timesheetExtraMinutes(row);
+    final comparisons = <({String label, String value})>[];
+    final notes = <String>[];
+    void compare(String label, String payroll, String app) {
+      if (comparisons.isNotEmpty) comparisons.add((label: label, value: ''));
+      comparisons.add((label: 'Timesheet', value: payroll));
+      comparisons.add((label: 'Roster Buddy', value: app));
+    }
+
+    if (pay != null && pay.restDay != isRdw) {
+      notes.add('RDW classification differs');
+      compare('Classification', isRdw ? 'Rest-day working' : 'Normal working',
+          pay.restDay ? 'Rest-day working' : 'Normal working');
+    }
+    if (!isRdw && (pay == null || pay.overtime != overtime)) {
+      notes.add('Overtime differs');
+      compare('Overtime', '$overtime min overtime',
+          pay == null ? 'No entry' : '${pay.overtime} min overtime');
+    }
+    if (duty != null && (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff)) {
+      notes.add(duty.bookOn != row.workedOn && duty.bookOff == row.workedOff
+          ? 'Book-on differs' : duty.bookOff != row.workedOff && duty.bookOn == row.workedOn
+              ? 'Book-off differs' : 'Worked times differ');
+      compare('Worked times', '${row.workedOn}–${row.workedOff}', _span(duty));
+    }
+    if (!isRdw && duty != null &&
+        ((confirmed?.on ?? booked?.bookOn) != row.plannedOn ||
+         (confirmed?.off ?? booked?.bookOff) != row.plannedOff)) {
+      notes.add('Booked times differ');
+      compare('Booked times', '${row.plannedOn}–${row.plannedOff}',
+          confirmed == null ? _span(booked) : '${confirmed.on}–${confirmed.off}');
+    }
+    if (comparisons.isEmpty && group != TimesheetReviewGroup.resolved) {
+      compare('Attendance', isRdw ? 'Rest-day working' : '$overtime min overtime',
+          !_rosterChecked ? 'Not checked' : duty == null ? 'No entry' :
+          isRdw ? (pay!.restDay ? 'Rest-day working' : 'Normal working') : '${pay!.overtime} min overtime');
+    }
+    final summary = group == TimesheetReviewGroup.resolved
+        ? (_updatedRows.contains(id) ? 'Updated successfully' :
+            isRdw ? 'Rest-day working matches' : '$overtime min overtime matches')
+        : group == TimesheetReviewGroup.awaiting ? status
+        : notes.isEmpty ? status : notes.join(' · ');
+    return TimesheetReviewCard(
+      key: ValueKey(id),
+      date: DateTime.parse(row.date),
+      status: summary,
+      group: group,
+      comparisons: group == TimesheetReviewGroup.resolved ? const [] : comparisons,
+      updateLabel: _canUpdate(row) ? (row.type == 'O?'
+          ? 'Original O code checked — update' : 'Update Roster Buddy') : null,
+      updating: _updatingDates.contains(row.date),
+      onUpdate: _scanning || _updatingDates.contains(row.date) || !_canUpdate(row)
+          ? null : () => _updateRecordedDuty(row),
+      details: [
+        const Text('Timesheet', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(_payrollText(row)),
         const SizedBox(height: 8),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Timesheet', style: TextStyle(fontWeight: FontWeight.bold)),
-            Text(_payrollText(row)),
-          ])),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Roster Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
-            Text(_rosterText(row.date)),
-          ])),
-        ]),
-        if (_canUpdate(row) || _updatedRows.contains(id))
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _updatedRows.contains(id),
-            title: Text(row.type == 'O?'
-                ? 'I checked the original O code — update Roster Buddy now'
-                : 'Timesheet correct — update Roster Buddy now'),
-            subtitle: const Text('Correct worked times, RDW classification and payroll overtime baseline; keep original roster sheets.'),
-            onChanged: _updatedRows.contains(id) || _updatingDates.contains(row.date) || _scanning
-                ? null : (checked) { if (checked == true) _updateRecordedDuty(row); },
-          ),
+        const Text('Roster Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(_rosterText(row.date)),
+        for (final entry in local) _localReviewButton(entry),
         if (mismatch)
-          TextButton.icon(onPressed: _updatingDates.contains(row.date) ? null : () => _emailManager(_emailDetails(row)),
-            icon: const Icon(Icons.email_outlined), label: const Text('Email manager about discrepancy')),
-      ]),
-    ));
+          TextButton.icon(onPressed: _updatingDates.contains(row.date) || _scanning
+              ? null : () => _emailManager(_emailDetails(row)),
+            icon: const Icon(Icons.email_outlined), label: const Text('Email manager about this date')),
+      ],
+    );
   }
 
   @override
@@ -640,6 +699,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final pending = (snapshot.data ?? [])
           .where((entry) => !_confirmed.contains(_key(entry.duty)))
           .toList();
+      List<_OvertimeEntry> localFor(String date) =>
+          pending.where((entry) => payDateKey(entry.duty.date) == date).toList();
+      final covered = <String>{..._payrollRows.map((row) => row.date), ..._unreadAttendanceDates};
+      final unmatchedLocal = pending.where((entry) => !covered.contains(payDateKey(entry.duty.date))).toList();
+      final needsAction = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.action).toList();
+      final awaiting = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.awaiting).toList();
+      final resolved = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.resolved).toList();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -649,7 +715,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Overtime to confirm',
+                  'Timesheet review',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurface,
                     fontSize: 17,
@@ -660,12 +726,12 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text('Check recorded overtime against Tuesday’s timesheet.'),
+          const Text('Review differences. Tap a date for full details.'),
           if (widget.initialScanPages != null) ...[
             if (_scanning) const Text('Checking selected timesheet…'),
-            if (_scanSummary != null) Text(_scanSummary!),
+            if (_scanSummary != null && (!_checkedScan || !_rosterChecked || _payrollRows.isEmpty)) Text(_scanSummary!),
             OutlinedButton.icon(
-              onPressed: _scanning ? null : () => _checkSelectedPages(reload: true),
+              onPressed: _scanning || _updatingDates.isNotEmpty ? null : () => _checkSelectedPages(reload: true),
               icon: const Icon(Icons.refresh),
               label: const Text('Check selected timesheet again'),
             ),
@@ -683,33 +749,59 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           else if (snapshot.hasError)
             const ListTile(title: Text('Could not load overtime. Pull down to retry.'))
           else if (pending.isEmpty && !_checkedScan)
-            const ListTile(title: Text('No locally recorded overtime awaiting confirmation.'))
-          else
-            for (final entry in pending)
-              Card(
-                child: ListTile(
-                  onTap: _saving.contains(_key(entry.duty)) || _scanning ? null : () => _review(entry),
-                  title: Text('${displayDate(entry.duty.date)} · ${entry.amendedMinutes ?? entry.minutes} min overtime'),
-                  subtitle: Text('${entry.source} book-off ${entry.booking.bookOff} · Recorded ${entry.duty.bookOff}\n'
-                      'Check Tuesday ${displayDate(entry.deferredUntil ?? followingTuesday(entry.duty.date))}'),
-                  trailing: const Icon(Icons.chevron_right),
-                ),
-              ),
-          if (_payrollRows.isNotEmpty || _unreadAttendanceDates.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('Payroll timesheet entries',
-                style: Theme.of(context).textTheme.titleMedium),
-            const Text('Compare the payroll timesheet with your recorded duties. Check differences before emailing your manager.'),
-            if (_discrepancies.isNotEmpty)
-              OutlinedButton.icon(
-                onPressed: _updatingDates.isNotEmpty ? null : () => _emailManager(_payrollRows
+            const ListTile(title: Text('No locally recorded overtime awaiting confirmation.')),
+          if (_checkedScan || pending.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            TimesheetReviewSection(
+              key: const ValueKey('action'),
+              group: TimesheetReviewGroup.action,
+              title: 'Discrepancies to action',
+              count: needsAction.length,
+              initiallyExpanded: true,
+              emptyMessage: _rosterChecked ? 'No confirmed discrepancies to action.' : 'No confirmed comparison available.',
+              children: [for (final row in needsAction) _comparisonCard(row, localFor(row.date))],
+            ),
+            TimesheetReviewSection(
+              key: const ValueKey('awaiting'),
+              group: TimesheetReviewGroup.awaiting,
+              title: 'Awaiting payroll confirmation',
+              count: awaiting.length + _unreadAttendanceDates.length + unmatchedLocal.length,
+              emptyMessage: 'Nothing awaiting confirmation.',
+              children: [
+                for (final row in awaiting) _comparisonCard(row, localFor(row.date)),
+                for (final date in _unreadAttendanceDates) _unreadAttendanceCard(date, localFor(date)),
+                for (final entry in unmatchedLocal)
+                  TimesheetReviewCard(
+                    key: ValueKey('local-${payDateKey(entry.duty.date)}'),
+                    date: entry.duty.date,
+                    status: '${entry.amendedMinutes ?? entry.minutes} min overtime awaiting confirmation',
+                    group: TimesheetReviewGroup.awaiting,
+                    comparisons: [(label: 'Roster Buddy', value: '${entry.booking.bookOff} → ${entry.duty.bookOff}')],
+                    details: [
+                      Text('${entry.source} sheet · check Tuesday ${displayDate(entry.deferredUntil ?? followingTuesday(entry.duty.date))}'),
+                      _localReviewButton(entry),
+                    ],
+                  ),
+              ],
+            ),
+            TimesheetReviewSection(
+              key: const ValueKey('resolved'),
+              group: TimesheetReviewGroup.resolved,
+              title: 'Confirmed and resolved',
+              count: resolved.length,
+              emptyMessage: 'No confirmed entries yet.',
+              children: [for (final row in resolved) _comparisonCard(row, localFor(row.date))],
+            ),
+            if (_discrepancies.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SizedBox(width: double.infinity, child: FilledButton.icon(
+                onPressed: _updatingDates.isNotEmpty || _scanning ? null : () => _emailManager(_payrollRows
                     .where((row) => _discrepancies.contains(_rowId(row)))
                     .map(_emailDetails).join('\n\n')),
                 icon: const Icon(Icons.email_outlined),
-                label: const Text('Email manager all discrepancies'),
-              ),
-            for (final row in _payrollRows) _comparisonCard(row),
-            for (final date in _unreadAttendanceDates) _unreadAttendanceCard(date),
+                label: Text('Email remaining discrepancies (${_discrepancies.length})'),
+              )),
+            ],
           ],
           const SizedBox(height: 16),
         ],
