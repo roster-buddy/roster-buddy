@@ -82,6 +82,12 @@ void main() {
     final tiles = find.byType(DayActionTile);
     expect(tiles, findsNWidgets(2));
     expect(tester.getSize(tiles.first), tester.getSize(tiles.last));
+    final removeMaterial = tester.widget<Material>(find.descendant(of: tiles.first, matching: find.byType(Material)).first);
+    final allocateMaterial = tester.widget<Material>(find.descendant(of: tiles.last, matching: find.byType(Material)).first);
+    expect(removeMaterial.color, const Color(0xFFD34242));
+    expect(allocateMaterial.color, const Color(0xFF2E7D32));
+    expect(tester.widget<Text>(remove).style?.color, Colors.white);
+    expect(tester.widget<Text>(allocate).style?.color, Colors.white);
     await tester.tap(remove);
     await tester.tap(allocate);
     expect(requests, 1);
@@ -89,6 +95,8 @@ void main() {
     expect(find.text('RDW request pending approval'), findsOneWidget);
     await show(false);
     expect(find.text('Apply for\nRDW'), findsOneWidget);
+    expect(tester.widget<DayActionTile>(tiles.first).destructive, isFalse);
+    expect(tester.widget<DayActionTile>(tiles.last).positive, isTrue);
     expect(find.text('RDW request pending approval'), findsNothing);
     expect(tester.takeException(), isNull);
   });
