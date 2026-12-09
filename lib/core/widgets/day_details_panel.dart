@@ -90,6 +90,15 @@ class DayActionTile extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final foreground = destructive ? Colors.white : colors.onSurface;
+    // Explicit line breaks keep full labels readable in all three columns.
+    // FittedBox only scales down if necessary (narrow screens/large text).
+    final displayLabel = switch (label) {
+      'Roster history' => 'Roster\nhistory',
+      'Request Annual Leave' => 'Request\nAnnual Leave',
+      _ when label.startsWith('Documents (') =>
+          label.replaceFirst(' (', '\n('),
+      _ => label,
+    };
     return SizedBox(height: 88, child: Material(
       color: destructive ? const Color(0xFFD34242) :
         dark ? const Color(0xFF192A3B) : colors.surfaceContainerHighest,
@@ -102,9 +111,16 @@ class DayActionTile extends StatelessWidget {
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, color: destructive ? Colors.white : colors.primary, size: 25),
             const SizedBox(height: 5),
-            Flexible(child: Text(label, textAlign: TextAlign.center,
-              maxLines: 3, overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700))),
+            Expanded(child: Center(child: SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(displayLabel, semanticsLabel: label,
+                  textAlign: TextAlign.center, softWrap: false,
+                  style: TextStyle(color: foreground, fontSize: 12,
+                    fontWeight: FontWeight.w700, height: 1.15)),
+              ),
+            ))),
           ]),
         ),
       ),

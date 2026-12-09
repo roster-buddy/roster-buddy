@@ -3777,7 +3777,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                       (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)) ...[
                     const SizedBox(width: 6),
                     Expanded(child: DayActionTile(icon: Icons.flight_takeoff,
-                      label: 'Request annual leave', destructive: true,
+                      label: 'Request Annual Leave', destructive: true,
                       onTap: () {
                         Navigator.of(sheetContext).pop();
                         Future<void>.delayed(const Duration(milliseconds: 150), () {
@@ -5360,7 +5360,7 @@ class _DutyHistorySectionState extends State<_DutyHistorySection> {
       final duties = snapshot.data ?? const <Duty>[];
       final loading = snapshot.connectionState == ConnectionState.waiting;
       return DayActionTile(icon: Icons.history,
-        label: loading ? 'Roster history…' : 'Roster history',
+        label: 'Roster history',
         onTap: loading ? null : () {
           if (duties.isEmpty) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
@@ -8162,7 +8162,7 @@ class _CalendarPageState extends State<_CalendarPage> {
                       (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)) ...[
                     const SizedBox(width: 6),
                     Expanded(child: DayActionTile(icon: Icons.flight_takeoff,
-                      label: 'Request annual leave', destructive: true,
+                      label: 'Request Annual Leave', destructive: true,
                       onTap: () {
                         Navigator.of(sheetContext).pop();
                         _handleDayAction(date: date, duty: duty,

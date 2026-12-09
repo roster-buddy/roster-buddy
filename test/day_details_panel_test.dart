@@ -44,4 +44,26 @@ void main() {
     expect(find.text('Request annual leave'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('compact day tiles retain full labels on narrow screens', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+      child: MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+        child: SizedBox(width: 270, child: Row(children: [
+          Expanded(child: DayActionTile(icon: Icons.history, label: 'Roster history', onTap: () {})),
+          const SizedBox(width: 6),
+          Expanded(child: DayActionTile(icon: Icons.description_outlined, label: 'Documents (4)', onTap: () {})),
+          const SizedBox(width: 6),
+          Expanded(child: DayActionTile(icon: Icons.flight_takeoff, label: 'Request Annual Leave', destructive: true, onTap: () {})),
+        ])),
+      ),
+    ))));
+    for (final label in ['Roster\nhistory', 'Documents\n(4)', 'Request\nAnnual Leave']) {
+      final finder = find.text(label);
+      expect(finder, findsOneWidget);
+      expect(tester.widget<Text>(finder).overflow, isNot(TextOverflow.ellipsis));
+      expect(find.ancestor(of: finder, matching: find.byType(FittedBox)), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
 }
