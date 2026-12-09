@@ -3,6 +3,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/features/pay/timesheet_review_layout.dart';
 
 void main() {
+  test('notifications hide empty or routine review while pay review stays available', () {
+    bool visible({bool only = true, int differences = 0, int awaiting = 0,
+      int followUps = 0, bool error = false}) => showTimesheetReview(
+      actionsOnly: only, discrepancies: differences, awaiting: awaiting,
+      pendingLocal: followUps, hasError: error);
+    expect(visible(), isFalse);
+    expect(visible(only: false), isTrue);
+    expect(visible(differences: 1), isTrue);
+    expect(visible(awaiting: 1), isTrue);
+    expect(visible(followUps: 1), isTrue);
+    expect(visible(error: true), isTrue);
+  });
+
   test('unread or unchecked payroll is never shown as confirmed', () {
     expect(timesheetReviewGroup('Matches Roster Buddy', discrepancy: false, rosterChecked: false), TimesheetReviewGroup.awaiting);
     expect(timesheetReviewGroup('Overtime code unclear — check original', discrepancy: false, rosterChecked: true), TimesheetReviewGroup.awaiting);

@@ -3,6 +3,11 @@ import '../../core/formatters/roster_date_format.dart';
 
 enum TimesheetReviewGroup { action, awaiting, resolved }
 
+/// In notification mode pendingLocal contains only explicit manager follow-ups.
+bool showTimesheetReview({required bool actionsOnly, required int discrepancies,
+  required int awaiting, required int pendingLocal, required bool hasError}) =>
+    !actionsOnly || discrepancies > 0 || awaiting > 0 || pendingLocal > 0 || hasError;
+
 TimesheetReviewGroup timesheetReviewGroup(String? status, {
   required bool discrepancy, required bool rosterChecked,
 }) {

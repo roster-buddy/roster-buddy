@@ -408,10 +408,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     });
   }
 
-  Future<void> _restoreSavedChecks() async {
+  Future<void> _restoreSavedChecks({bool reload = false}) async {
     if (_scanning || !mounted) return;
     final owner = widget.userId;
-    setState(() { _scanning = true; _savedReviewError = null; });
+    setState(() {
+      _scanning = true;
+      _savedReviewError = null;
+      if (reload) _entries = _load();
+    });
     try {
       final evidence = await _evidenceStore.load();
       final entries = await _entries;
@@ -491,11 +495,25 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   Future<List<_OvertimeEntry>> _load() async {
     final now = DateTime.now();
     final start = DateTime(now.year, now.month, now.day - 55);
-    Map<String, Duty> allocated = {};
-    final duties = await DutyResolver().getResolvedDutiesForRange(
+    final allocated = <String, Duty>{};
+    final resolver = DutyResolver();
+    final duties = Map<String, Duty>.of(await resolver.getResolvedDutiesForRange(
       start, now,
-      onRosterVersions: (_, allocations) => allocated = allocations,
-    );
+      onRosterVersions: (_, allocations) => allocated.addAll(allocations),
+    ));
+    // Routine reviews keep the existing 55-day window. Explicit manager
+    // follow-ups remain eligible until confirmed/denied, even when older.
+    final prefix = 'pay.${widget.userId}.timesheet-confirmed.';
+    for (final key in await _prefs.getKeys()) {
+      if (!key.startsWith(prefix) || !key.endsWith('.review')) continue;
+      final dateKey = key.substring(prefix.length, key.length - '.review'.length);
+      final date = DateTime.tryParse(dateKey);
+      if (date == null || !date.isBefore(start)) continue;
+      final review = await _prefs.getStringList(key);
+      if (review == null || review.length != 4 || review[1] != 'manager') continue;
+      duties.addAll(await resolver.getResolvedDutiesForRange(date, date,
+        onRosterVersions: (_, allocations) => allocated.addAll(allocations)));
+    }
     final entries = <_OvertimeEntry>[];
     for (final entry in duties.entries) {
       final duty = entry.value;
@@ -798,6 +816,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             '${rosterChecked ? '' : ' Roster lookup unavailable.'}';
       if (mounted) setState(() {
         _evidence = evidence;
+        if (!rosterChecked && evidence.isNotEmpty) {
+          _savedReviewError ??= 'Roster comparison unavailable. Saved timesheet checks have been retained. Tap to retry.';
+        }
         _scanSummary = summary;
         _checkedScan = true;
         _payrollRows = rows;
@@ -847,9 +868,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final needsAction = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.action).toList();
       final awaiting = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.awaiting).toList();
       final resolved = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.resolved).toList();
-      final actionable = needsAction.isNotEmpty || awaiting.isNotEmpty ||
-          _unreadAttendanceDates.isNotEmpty || unmatchedLocal.isNotEmpty;
-      if (widget.actionsOnly && !actionable && _savedReviewError == null && !snapshot.hasError) {
+      if (!showTimesheetReview(actionsOnly: widget.actionsOnly,
+          discrepancies: needsAction.length, awaiting: awaiting.length + _unreadAttendanceDates.length,
+          pendingLocal: unmatchedLocal.length,
+          hasError: _savedReviewError != null || snapshot.hasError)) {
         return const SizedBox.shrink();
       }
       return Column(
@@ -875,7 +897,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           const Text('Review differences. Tap a date for full details.'),
           if (_savedReviewError != null) ListTile(
             title: Text(_savedReviewError!),
-            onTap: widget.initialScanPages != null ? () => _checkSelectedPages(reload: true) : _restoreSavedChecks,
+            onTap: widget.initialScanPages != null ? () => _checkSelectedPages(reload: true) : () => _restoreSavedChecks(reload: true),
           ),
           if (widget.initialScanPages != null) ...[
             if (_scanning) const Text('Checking selected timesheet…'),

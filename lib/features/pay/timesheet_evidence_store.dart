@@ -49,27 +49,38 @@ class TimesheetEvidenceStore {
       _prefs.setString(_key, jsonEncode(data.map((key, value) =>
           MapEntry(key, value.toJson()))));
 
+  // Serialize read-modify-write operations between the upload, Pay Calculator
+  // and Notifications in the same app instance.
+  static Future<void> _tail = Future<void>.value();
+  Future<void> _update(void Function(Map<String, TimesheetDayEvidence>) change) {
+    final next = _tail.then((_) async {
+      final data = await load();
+      change(data);
+      await _write(data);
+    });
+    _tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
   /// A new sheet replaces evidence only for dates it actually contains.
   Future<void> merge(Map<String, TimesheetDayEvidence> incoming) async {
     if (incoming.isEmpty) return;
-    final current = await load();
-    current.addAll(incoming);
-    await _write(current);
+    await _update((current) => current.addAll(incoming));
   }
 
   /// Do not remove a newer upload that arrived while an older comparison ran.
   Future<void> removeVerified(Map<String, TimesheetDayEvidence> checked,
       Set<String> resolved) async {
     if (resolved.isEmpty) return;
-    final current = await load();
-    for (final date in resolved) {
-      final original = checked[date];
-      final latest = current[date];
-      if (original != null && latest != null &&
-          jsonEncode(original.toJson()) == jsonEncode(latest.toJson())) {
-        current.remove(date);
+    await _update((current) {
+      for (final date in resolved) {
+        final original = checked[date];
+        final latest = current[date];
+        if (original != null && latest != null &&
+            jsonEncode(original.toJson()) == jsonEncode(latest.toJson())) {
+          current.remove(date);
+        }
       }
-    }
-    await _write(current);
+    });
   }
 }
