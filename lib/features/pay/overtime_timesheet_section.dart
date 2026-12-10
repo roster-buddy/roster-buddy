@@ -158,10 +158,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     return duty.hasTimes ? '${duty.bookOn}–${duty.bookOff}' : 'Working — times unavailable';
   }
 
+  int _payrollOvertime(TimesheetAttendanceRow row, Duty? base) =>
+      payrollOvertimeForPay(base, timesheetDuration(row.plannedOn, row.plannedOff),
+          timesheetDuration(row.workedOn, row.workedOff));
+
   String _payrollText(TimesheetAttendanceRow row) =>
       'Planned: ${row.type == 'RW' ? 'Rest day (00:00–00:00)' : '${row.plannedOn}–${row.plannedOff}'}\n'
       'Worked: ${row.workedOn}–${row.workedOff}\n'
-      '${row.type == 'RW' ? 'Rest-day working: Yes' : 'Overtime: ${timesheetExtraMinutes(row)} min'}';
+      '${row.type == 'RW' ? 'Rest-day working: Yes' : 'Overtime on sheet: ${timesheetExtraMinutes(row)} min'}'
+      '${row.type != 'RW' && _payrollOvertime(row, _scanBase[row.date]) != timesheetExtraMinutes(row) ? '\nTotal including Spare allocation: ${_payrollOvertime(row, _scanBase[row.date])} min' : ''}';
 
   String _rosterText(String date) {
     if (!_rosterChecked) return 'Roster lookup unavailable';
@@ -274,7 +279,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final booked = allocated[row.date] ?? base[row.date];
       final matches = pay.restDay == (row.type == 'RW') &&
           (row.type == 'RW' || ((confirmedBooking?.on ?? booked?.bookOn) == row.plannedOn &&
-            (confirmedBooking?.off ?? booked?.bookOff) == row.plannedOff && pay.overtime == timesheetExtraMinutes(row)));
+            (confirmedBooking?.off ?? booked?.bookOff) == row.plannedOff && pay.overtime == _payrollOvertime(row, base[row.date])));
       setState(() {
         _scanDuties = {..._scanDuties, row.date: saved};
         _scanBase = Map<String, Duty>.of(_scanBase)..remove(row.date);
@@ -327,7 +332,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     final booked = allocated ?? base;
     final confirmed = confirmedPayrollBooking(duty);
     final isRdw = row.type == 'RW';
-    final overtime = timesheetExtraMinutes(row);
+    final overtime = _payrollOvertime(row, base);
     final comparisons = <({String label, String value})>[];
     final notes = <String>[];
     void compare(String label, String payroll, String app) {
@@ -496,10 +501,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     final now = DateTime.now();
     final start = DateTime(now.year, now.month, now.day - 55);
     final allocated = <String, Duty>{};
+    final base = <String, Duty>{};
     final resolver = DutyResolver();
     final duties = Map<String, Duty>.of(await resolver.getResolvedDutiesForRange(
       start, now,
-      onRosterVersions: (_, allocations) => allocated.addAll(allocations),
+      onRosterVersions: (baseline, allocations) {
+        base.addAll(baseline);
+        allocated.addAll(allocations);
+      },
     ));
     // Routine reviews keep the existing 55-day window. Explicit manager
     // follow-ups remain eligible until confirmed/denied, even when older.
@@ -512,18 +521,26 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final review = await _prefs.getStringList(key);
       if (review == null || review.length != 4 || review[1] != 'manager') continue;
       duties.addAll(await resolver.getResolvedDutiesForRange(date, date,
-        onRosterVersions: (_, allocations) => allocated.addAll(allocations)));
+        onRosterVersions: (baseline, allocations) {
+        base.addAll(baseline);
+        allocated.addAll(allocations);
+      }));
     }
     final entries = <_OvertimeEntry>[];
     for (final entry in duties.entries) {
       final duty = entry.value;
-      final booking = allocated[entry.key];
+      final baseline = base[entry.key];
+      final booking = allocated[entry.key] ?? (baseline?.isSpare == true ? baseline : null);
       if (duty.rawText != 'edited_times' || !dutyFinishedAt(duty, now) ||
           booking == null || !booking.dutyType.countsAsWorking) continue;
       final bookedMinutes = dutyMinutes(booking);
       final actualMinutes = dutyMinutes(duty);
       if (bookedMinutes == null || actualMinutes == null || actualMinutes <= bookedMinutes) continue;
-      final minutes = actualMinutes - bookedMinutes;
+      final pay = measurePayTurn(duty, baseline, allocated[entry.key]);
+      // Preserve the separate RDW review workflow; normal Spare reviews use
+      // the same total as Pay Calculator, not just the post-allocation extra.
+      final minutes = baseline?.isSpare == true && !pay.restDay && !pay.sunday
+          ? pay.overtime : actualMinutes - bookedMinutes;
       final signature = '${duty.bookOn}|${duty.bookOff}|${booking.bookOn}|${booking.bookOff}|$minutes';
       final key = _key(duty);
       final saved = await _prefs.getStringList('$key.review');
@@ -706,20 +723,6 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final restDays = rows.where((row) => row.type == 'RW').toList();
       final statuses = <String, String>{};
       var matched = 0;
-      for (final entry in pending) {
-        if (!mounted) return;
-        final date = payDateKey(entry.duty.date);
-        final candidates = rows.where((row) => row.date == date).toList();
-        if ((entry.amendedMinutes == null || entry.amendedMinutes == entry.minutes) &&
-            candidates.length == 1 && candidates.single.type == 'O' && candidates.single.plannedOn == entry.booking.bookOn &&
-            candidates.single.plannedOff == entry.booking.bookOff &&
-            candidates.single.workedOn == entry.duty.bookOn &&
-            candidates.single.workedOff == entry.duty.bookOff &&
-            await _save(entry, 'confirmed')) {
-          matched++;
-          statuses[_rowId(candidates.single)] = 'Confirmed against recorded overtime';
-        }
-      }
       final dates = evidence.keys.toList()..sort();
       final unreadAttendanceDates = <String>[];
       final matchedSpareDates = <String>[];
@@ -764,7 +767,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             final duty = duties[row.date];
             if (row.type == 'O?') {
               final confirmedBooking = confirmedPayrollBooking(duty);
-              if (confirmedBooking?.on == row.plannedOn &&
+              final spareMatches = duty != null && base[row.date]?.isSpare == true &&
+                  booking?.bookOn == row.plannedOn && booking?.bookOff == row.plannedOff &&
+                  matchesExtendedSpareTimes(duty, base[row.date], allocated[row.date],
+                      payrollOn: row.workedOn, payrollOff: row.workedOff) &&
+                  measurePayTurn(duty, base[row.date], allocated[row.date]).overtime ==
+                      _payrollOvertime(row, base[row.date]);
+              if (spareMatches) {
+                statuses[id] = 'Matches Roster Buddy';
+              } else if (confirmedBooking?.on == row.plannedOn &&
                   confirmedBooking?.off == row.plannedOff &&
                   duty?.bookOn == row.workedOn && duty?.bookOff == row.workedOff) {
                 statuses[id] = 'Previously checked against original — matches confirmed payroll';
@@ -788,8 +799,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                     (confirmedBooking?.off ?? booking?.bookOff) != row.plannedOff) {
                   differences.add('Booked times differ');
                 }
-                if (pay.overtime != timesheetExtraMinutes(row)) {
-                  differences.add('Overtime differs by ${(pay.overtime - timesheetExtraMinutes(row)).abs()} min');
+                final payrollOvertime = _payrollOvertime(row, base[row.date]);
+                if (pay.overtime != payrollOvertime) {
+                  differences.add('Overtime differs by ${(pay.overtime - payrollOvertime).abs()} min');
                 }
               }
             }
@@ -805,6 +817,26 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           discrepancies.clear();
           unreadAttendanceDates.clear();
           matchedSpareDates.clear();
+        }
+      }
+      if (rosterChecked) {
+        for (final entry in pending) {
+          if (!mounted) return;
+          final date = payDateKey(entry.duty.date);
+          final candidates = rows.where((row) => row.date == date).toList();
+          final spare = base[date]?.isSpare == true;
+          final matchedRow = candidates.length == 1 &&
+              (candidates.single.type == 'O' || (spare && candidates.single.type == 'O?')) &&
+              statuses[_rowId(candidates.single)] == 'Matches Roster Buddy' &&
+              _payrollOvertime(candidates.single, base[date]) == entry.minutes;
+          final matchedSpare = spare && matchedSpareDates.contains(date) &&
+              duties[date] != null &&
+              measurePayTurn(duties[date]!, base[date], allocated[date]).overtime == entry.minutes;
+          if ((entry.amendedMinutes == null || entry.amendedMinutes == entry.minutes) &&
+              (matchedRow || matchedSpare) && await _save(entry, 'confirmed')) {
+            matched++;
+            if (matchedRow) statuses[_rowId(candidates.single)] = 'Confirmed against recorded overtime';
+          }
         }
       }
       final summary = rows.isEmpty && matchedSpareDates.isEmpty

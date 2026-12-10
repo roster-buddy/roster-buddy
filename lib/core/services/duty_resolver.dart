@@ -438,11 +438,30 @@ class DutyResolver {
       for (final duty in baseEdits) {
         base[_databaseDate(duty.date)] = duty;
       }
-      onRosterVersions(
-        Map<String, Duty>.unmodifiable(base),
-        resolveByDate(duties.where((duty) => duty.source == RosterSource.tenDay ||
-          duty.source == RosterSource.sevenDay || duty.source == RosterSource.fortyEightHour).toList()),
-      );
+      final allocated = Map<String, Duty>.of(resolveByDate(duties.where((duty) =>
+          duty.source == RosterSource.tenDay || duty.source == RosterSource.sevenDay ||
+          duty.source == RosterSource.fortyEightHour)));
+      // A manually selected job card is the booked job on a Spare day.
+      // Preserve it after a later book-off edit rather than using actual times
+      // as the booking. Do not change RDW or other manual-day baselines.
+      final manualRows = manualDutyResponse.whereType<Map<String, dynamic>>();
+      final latestManual = {for (final row in _latestManualDutiesByDate(manualRows))
+        row['duty_date'].toString(): row};
+      for (final row in _latestManualDutiesByDate(manualRows.where(
+          (row) => row['manual_change_type'] == 'selected_turn'))) {
+        final key = row['duty_date'].toString();
+        final latest = latestManual[key];
+        if (base[key]?.isSpare != true || latest == null ||
+            (latest['manual_change_type'] != 'selected_turn' &&
+             latest['manual_change_type'] != 'edited_times') ||
+            latest['turn_number']?.toString() != row['turn_number']?.toString()) continue;
+        final selected = _manualDutyFromRow(row);
+        if (selected.dutyType.countsAsWorking && !selected.isSpare && selected.hasTimes) {
+          allocated[key] = selected;
+        }
+      }
+      onRosterVersions(Map<String, Duty>.unmodifiable(base),
+          Map<String, Duty>.unmodifiable(allocated));
     }
 
     if (driverNumber != null) {

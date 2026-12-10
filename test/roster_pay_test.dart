@@ -145,6 +145,41 @@ void main() {
     },
   );
 
+  test('shorter allocated Spare earns overtime from booked job, not Spare guarantee', () {
+    final base = duty(date, '08:00', '16:45', turn: '219', source: RosterSource.baseRoster);
+    final booked = duty(date, '08:00', '16:20', turn: '209', source: RosterSource.sevenDay);
+    for (final (off, expected) in [('16:10', 0), ('16:20', 0), ('16:30', 10),
+        ('16:45', 25), ('17:00', 40)]) {
+      final actual = booked.copyWith(bookOff: off);
+      final turn = calculatePayTurn(actual, base, booked, rates);
+      expect(turn.baselineMinutes, 500);
+      expect(turn.overtimeMinutes, expected, reason: off);
+      expect(turn.flatPay, 0);
+      expect(turn.restDay, isFalse);
+      expect(turn.overtimePay, expected * rates.overtime / 60);
+    }
+    final worked = booked.copyWith(bookOff: '17:00', remarks:
+        withConfirmedPayrollAttendance('', 'O', plannedOn: '08:00', plannedOff: '16:20'));
+    expect(measurePayTurn(worked, base, booked).overtime, 40);
+    expect(payrollOvertimeForPay(base, 500, 540), 40);
+    expect(matchesExtendedSpareTimes(worked.copyWith(remarks: ''), base, booked,
+        payrollOn: '08:00', payrollOff: '17:00'), isTrue);
+  });
+
+  test('longer Spare allocation and extra time are counted once with or without payroll correction', () {
+    final base = duty(date, '15:00', '23:45', turn: 'Sp', source: RosterSource.baseRoster);
+    final booked = duty(date, '15:00', '00:15', turn: '209', source: RosterSource.fortyEightHour);
+    final actual = booked.copyWith(bookOff: '00:30');
+    expect(measurePayTurn(booked, base, booked).overtime, 30);
+    expect(measurePayTurn(actual, base, booked).overtime, 45);
+    expect(payrollOvertimeForPay(base, 555, 570), 45);
+    final confirmed = actual.copyWith(remarks: withConfirmedPayrollAttendance('',
+        'O', plannedOn: '15:00', plannedOff: '00:15'));
+    expect(measurePayTurn(confirmed, base, booked).overtime, 45);
+    expect(payrollOvertimeForPay(booked, 555, 570), 15);
+    expect(measurePayTurn(base.copyWith(bookOff: '00:00'), base, null).overtime, 15);
+  });
+
   test('rest-day flat pay and overtime are calculated independently', () {
     final date = DateTime(2026, 11, 2);
     final restDay = Duty(date: date, source: RosterSource.baseRoster,

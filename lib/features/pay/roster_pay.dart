@@ -193,6 +193,24 @@ String withConfirmedPayrollAttendance(String remarks, String type,
   return (on: times[0], off: times[1]);
 }
 
+/// Spare keeps its rostered guarantee, but a shorter allocated turn earns
+/// overtime from its own booked duration. A longer allocation earns the
+/// excess above Spare once, including any subsequent extension.
+int? spareOvertimeThreshold(int? spareMinutes, int? bookedMinutes) {
+  if (spareMinutes == null) return bookedMinutes;
+  if (bookedMinutes == null) return spareMinutes;
+  return math.min(spareMinutes, bookedMinutes);
+}
+
+/// Normalize an explicit payroll overtime row to the same total-pay basis.
+/// The printed O entry may describe only the extension of a longer Spare job.
+int payrollOvertimeForPay(Duty? base, int plannedMinutes, int workedMinutes) {
+  final threshold = base?.isSpare == true
+      ? spareOvertimeThreshold(dutyMinutes(base, preferRostered: true), plannedMinutes)
+      : plannedMinutes;
+  return math.max(0, workedMinutes - (threshold ?? plannedMinutes));
+}
+
 ({int? baseline, int? allocated, int? actual, bool restDay, bool sunday, int overtime})
 measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
   final working = duty.dutyType.countsAsWorking;
@@ -212,11 +230,11 @@ measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
   final allocated = dutyMinutes(bookedDuty);
   final payrollMinutes = payrollBooking == null ? null
       : ((_timeMinutes(payrollBooking.off)! - _timeMinutes(payrollBooking.on)! + 1440) % 1440);
-  final baseline = payrollMinutes != null && payrollMinutes > 0
-      ? payrollMinutes
-      : !restDay && spare
-          ? dutyMinutes(base, preferRostered: true)
-          : allocated;
+  final effectiveBooking = payrollMinutes != null && payrollMinutes > 0
+      ? payrollMinutes : allocated;
+  final baseline = !restDay && spare
+      ? spareOvertimeThreshold(dutyMinutes(base, preferRostered: true), effectiveBooking)
+      : effectiveBooking;
   final actual = dutyMinutes(duty);
   final overtime =
       working && !sunday && baseline != null && actual != null
