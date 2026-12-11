@@ -7,6 +7,8 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 
+import 'ios_browser_scan_adapter.dart';
+import 'ios_browser_scanner.dart';
 import 'smart_scan_result.dart';
 
 class SmartScanException implements Exception {
@@ -24,9 +26,38 @@ class SmartScanEngine {
   static const int maximumPdfPages = 60;
   static const double maximumRenderedWidth = 2400;
 
-  static void cancel() {}
+  static void cancel() {
+    if (Platform.isIOS) IosBrowserScanner.cancel();
+  }
 
-  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) => pages;
+  static bool get supportsBaseRosterPhotoGrid => Platform.isIOS;
+
+  static Future<List<SmartScanResult>> recoverBaseRosterPages(List<SmartScanResult> pages) async {
+    if (!Platform.isIOS || pages.every((page) => page.baseRosterRecovery.isEmpty)) return pages;
+    return recoverIosBrowserScanPages(pages);
+  }
+
+  static Future<List<SmartScanResult>> _scanWithBrowserEngine(
+    Uint8List bytes,
+    String name, {
+    required bool pdf,
+    bool retryUpsideDown = false,
+    bool detailedDailyReport = false,
+    void Function(String, double?)? onProgress,
+  }) async {
+    try {
+      return await scanWithIosBrowserEngine(
+        bytes, name, pdf: pdf, retryUpsideDown: retryUpsideDown,
+        detailedDailyReport: detailedDailyReport, onProgress: onProgress,
+      );
+    } on BrowserScanFailure catch (error) {
+      throw SmartScanException(error.message);
+    } catch (_) {
+      throw const SmartScanException(
+        'The scanner could not start. Close and reopen Roster Buddy, then try again.',
+      );
+    }
+  }
 
   static bool get isSupported => Platform.isIOS || Platform.isAndroid;
 
@@ -38,6 +69,12 @@ class SmartScanEngine {
     bool baseRoster = false,
   }) async {
     _ensureSupported();
+    if (Platform.isIOS) {
+      return (await _scanWithBrowserEngine(
+        bytes, fileName, pdf: false, retryUpsideDown: baseRoster,
+        detailedDailyReport: detailedDailyReport, onProgress: onProgress,
+      )).single;
+    }
 
     if (bytes.isEmpty) {
       throw const SmartScanException('The selected image is empty.');
@@ -78,6 +115,12 @@ class SmartScanEngine {
     bool retryUpsideDown = false,
   }) async {
     _ensureSupported();
+    if (Platform.isIOS) {
+      return _scanWithBrowserEngine(
+        bytes, fileName, pdf: true, retryUpsideDown: retryUpsideDown,
+        onProgress: onProgress,
+      );
+    }
 
     if (bytes.isEmpty) {
       throw const SmartScanException('The selected PDF is empty.');

@@ -2,7 +2,8 @@ import 'dart:typed_data';
 
 import 'smart_scan_cloud_client.dart';
 import 'searchable_job_card_pdf_stub.dart'
-    if (dart.library.js_interop) 'searchable_job_card_pdf_web.dart';
+    if (dart.library.js_interop) 'searchable_job_card_pdf_web.dart'
+    if (dart.library.io) 'searchable_job_card_pdf_io.dart';
 import 'smart_scan_local_engine.dart' as local;
 import 'smart_scan_quality.dart';
 import 'smart_scan_page_text_reconstructor.dart';
@@ -24,7 +25,9 @@ class SmartScanEngine {
 
   static void cancel() => local.SmartScanEngine.cancel();
 
-  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) =>
+  static bool get supportsBaseRosterPhotoGrid => local.SmartScanEngine.supportsBaseRosterPhotoGrid;
+
+  static Future<List<SmartScanResult>> recoverBaseRosterPages(List<SmartScanResult> pages) =>
       local.SmartScanEngine.recoverBaseRosterPages(pages);
 
   static Future<SmartScanResult> recogniseImage({

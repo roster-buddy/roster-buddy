@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'core/formatters/roster_date_format.dart';
 import 'core/services/roster_theme_preference.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'features/authentication/password_recovery_links.dart';
 import 'features/authentication/password_reset_screen.dart';
 import 'features/authentication/session_startup.dart';
 import 'supabase_config.dart';
@@ -10,30 +13,94 @@ import 'supabase_config.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final recoveryLink = takePasswordRecoveryLink();
+  final recoveryLink =
+      takePasswordRecoveryLink() ?? await readInitialIosPasswordRecoveryLink();
 
   await Supabase.initialize(
     url: SupabaseConfig.url,
     publishableKey: SupabaseConfig.publishableKey,
     authOptions: FlutterAuthClientOptions(
-      detectSessionInUri: recoveryLink == null,
+      // A recovery link must never become the stored app login session.
+      detectSessionInUri: recoveryLink == null && !usesIosPasswordRecoveryLinks,
     ),
   );
 
   await RosterThemePreference.load();
-  runApp(RosterBuddyApp(recoveryLink: recoveryLink));
+  runApp(RosterBuddyApp(
+    recoveryLink: recoveryLink,
+    recoveryLinks: incomingIosPasswordRecoveryLinks,
+  ));
 }
 
-class RosterBuddyApp extends StatelessWidget {
-  const RosterBuddyApp({super.key, this.recoveryLink});
+class RosterBuddyApp extends StatefulWidget {
+  const RosterBuddyApp({super.key, this.recoveryLink, this.recoveryLinks});
 
   final Uri? recoveryLink;
+  final Stream<Uri>? recoveryLinks;
+
+  @override
+  State<RosterBuddyApp> createState() => _RosterBuddyAppState();
+}
+
+class _RosterBuddyAppState extends State<RosterBuddyApp> {
+  final _navigator = GlobalKey<NavigatorState>();
+  StreamSubscription<Uri>? _recoverySubscription;
+  Route<void>? _activeRecoveryRoute;
+  int? _lastRecoveryFingerprint;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastRecoveryFingerprint = widget.recoveryLink?.hashCode;
+    _recoverySubscription = widget.recoveryLinks?.listen(
+      _openRecovery,
+      onError: (Object _) {}, // Never log a link provided by the platform.
+    );
+  }
+
+  void _openRecovery(Uri uri) {
+    // app_links may emit the same cold-start link it already returned.
+    if (!isIosPasswordRecoveryLink(uri) ||
+        _lastRecoveryFingerprint == uri.hashCode) {
+      return;
+    }
+    _lastRecoveryFingerprint = uri.hashCode;
+    void showRecovery() {
+      if (!mounted) return;
+      final navigator = _navigator.currentState;
+      if (navigator == null) return;
+      final previous = _activeRecoveryRoute;
+      if (previous != null && previous.isActive) {
+        navigator.removeRoute(previous);
+      }
+      final route = MaterialPageRoute<void>(
+        builder: (_) => PasswordResetScreen(recoveryLink: uri),
+      );
+      _activeRecoveryRoute = route;
+      unawaited(navigator.push<void>(route).whenComplete(() {
+        if (identical(_activeRecoveryRoute, route)) _activeRecoveryRoute = null;
+      }));
+    }
+
+    if (_navigator.currentState == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => showRecovery());
+    } else {
+      showRecovery();
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_recoverySubscription?.cancel());
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: RosterThemePreference.mode,
       builder: (context, selectedMode, _) => MaterialApp(
+        navigatorKey: _navigator,
         title: 'Roster Buddy',
         debugShowCheckedModeBanner: false,
         localizationsDelegates: const [RosterDateLocalizationsDelegate()],
@@ -115,9 +182,9 @@ class RosterBuddyApp extends StatelessWidget {
             unselectedItemColor: Color(0xFFB5C2D1),
           ),
         ),
-        home: recoveryLink == null
+        home: widget.recoveryLink == null
             ? const SessionStartup()
-            : PasswordResetScreen(recoveryLink: recoveryLink),
+            : PasswordResetScreen(recoveryLink: widget.recoveryLink),
       ),
     );
   }

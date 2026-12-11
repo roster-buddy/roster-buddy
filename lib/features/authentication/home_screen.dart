@@ -7,6 +7,7 @@ import '../upload/base_roster_activation_page.dart';
 import '../upload/base_roster_setup_service.dart';
 import '../upload/storage_service.dart';
 import '../notifications/shift_reminder_link.dart';
+import '../notifications/web_push_bridge.dart';
 import '../../core/widgets/top_notice_banner.dart';
 import '../../core/widgets/day_details_panel.dart';
 import '../../core/widgets/personal_day_note_section.dart';
@@ -396,6 +397,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _dashboardRefreshVersion = 0;
   int _pendingActionCount = 0;
   Timer? _rosterNoticeTimer;
+  StreamSubscription<dynamic>? _pushTapSubscription;
   bool _checkingNotices = false;
   DateTime? _lastRosterNotice;
   bool _noticesInitialised = false;
@@ -412,16 +414,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _refreshPendingActionCount();
-    final reminderDate = shiftReminderDate(Uri.base);
-    if (reminderDate != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() => _selectedIndex = 1);
-        _openCalendarAction(reminderDate, _CalendarDayAction.viewDay);
-      });
-    } else if (Uri.base.queryParameters['notifications'] == '1') {
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _openPendingActions(); });
-    }
+    _openNotificationRoute(Uri.base);
+    _pushTapSubscription = WebPushBridge.taps.listen(
+      _openNativeNotification, onError: (Object _) {},
+    );
+    unawaited(_initialiseNativeNotifications());
     if (widget.showDepotDocuments) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openDepotDocuments();
@@ -435,8 +432,53 @@ class _HomeScreenState extends State<HomeScreen> {
     _rosterNoticeTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshPendingActionCount());
   }
 
+  Future<void> _initialiseNativeNotifications() async {
+    if (!WebPushBridge.supported) return;
+    try {
+      _openNativeNotification(await WebPushBridge.takeTap());
+      final session = Supabase.instance.client.auth.currentSession;
+      if (session != null) {
+        await WebPushBridge.refreshRegistration(session.accessToken, session.user.id);
+      }
+    } catch (_) {
+      // A retry is available from Device notifications settings.
+    }
+  }
+
+  void _openNativeNotification(dynamic value) {
+    if (!mounted || value is! Map) return;
+    final user = Supabase.instance.client.auth.currentUser?.id;
+    if (user == null || value['user'] != user) return;
+    final route = value['route'];
+    if (route is! String || !route.startsWith('?')) return;
+    final target = Uri.tryParse(route);
+    if (target == null || target.hasScheme || target.hasAuthority ||
+        target.path.isNotEmpty || target.hasFragment) return;
+    final homeRoute = ModalRoute.of(context);
+    if (homeRoute != null) Navigator.of(context).popUntil((route) => route == homeRoute);
+    _openNotificationRoute(target);
+  }
+
+  void _openNotificationRoute(Uri target) {
+    final reminderDate = shiftReminderDate(target);
+    if (reminderDate != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _selectedIndex = 1);
+        _openCalendarAction(reminderDate, _CalendarDayAction.viewDay);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } else if (target.queryParameters['notifications'] == '1') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openPendingActions();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
   @override
   void dispose() {
+    unawaited(_pushTapSubscription?.cancel());
     _rosterNoticeTimer?.cancel();
     _rosterBanner.dismiss();
     super.dispose();

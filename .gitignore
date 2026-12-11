@@ -50,3 +50,6 @@ supabase/.temp/
 browser-scanner/node_modules/
 web/scan_vendor/
 browser-scanner/.results/
+
+# Generated native copy of the browser scanner
+ios/Runner/RosterScanner/

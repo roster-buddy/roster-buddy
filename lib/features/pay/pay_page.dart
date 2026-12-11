@@ -1101,7 +1101,6 @@ class _PayslipDetail extends StatefulWidget {
 
 class _PayslipDetailState extends State<_PayslipDetail> {
   Uint8List? _file;
-  PdfControllerPinch? _pdf;
 
   @override
   void initState() {
@@ -1109,23 +1108,31 @@ class _PayslipDetailState extends State<_PayslipDetail> {
     final slip = widget.slip;
     if (slip.encodedFile.isNotEmpty) {
       _file = base64Decode(slip.encodedFile);
-      if (!kIsWeb && slip.name.toLowerCase().endsWith('.pdf')) {
-        _pdf = PdfControllerPinch(document: PdfDocument.openData(_file!));
-      }
     }
   }
 
-  @override
-  void dispose() {
-    _pdf?.dispose();
-    super.dispose();
+  void _openOriginalPdf(Uint8List file) {
+    if (kIsWeb) {
+      try {
+        openPayslipPdf(file);
+      } catch (_) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the original PDF.')),
+        );
+      }
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _OriginalPayslipPdf(bytes: file),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final slip = widget.slip;
     final file = _file;
-    final pdf = _pdf;
     return Scaffold(
       appBar: AppBar(title: Text('Payslip · ${displayDate(slip.period.end)}')),
       body: Column(
@@ -1143,21 +1150,9 @@ class _PayslipDetailState extends State<_PayslipDetail> {
             onPressed: () => Navigator.pop(context, true),
             child: const Text('View estimate for this period'),
           ),
-          if (pdf != null)
-            Expanded(child: PdfViewPinch(controller: pdf))
-          else if (file != null && slip.name.toLowerCase().endsWith('.pdf'))
+          if (file != null && slip.name.toLowerCase().endsWith('.pdf'))
             OutlinedButton(
-              onPressed: () {
-                try {
-                  openPayslipPdf(file);
-                } catch (_) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Could not open the original PDF.'),
-                    ),
-                  );
-                }
-              },
+              onPressed: () => _openOriginalPdf(file),
               child: const Text('Open original PDF'),
             )
           else if (file != null)
@@ -1176,4 +1171,34 @@ class _PayslipDetailState extends State<_PayslipDetail> {
       ),
     );
   }
+}
+
+
+/// Keep the same 'Open original PDF' action on every platform. On iOS the
+/// document stays in an in-app viewer, just like the native job-card reader.
+class _OriginalPayslipPdf extends StatefulWidget {
+  const _OriginalPayslipPdf({required this.bytes});
+
+  final Uint8List bytes;
+
+  @override
+  State<_OriginalPayslipPdf> createState() => _OriginalPayslipPdfState();
+}
+
+class _OriginalPayslipPdfState extends State<_OriginalPayslipPdf> {
+  late final PdfControllerPinch _controller = PdfControllerPinch(
+    document: PdfDocument.openData(widget.bytes),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Original PDF')),
+    body: PdfViewPinch(controller: _controller),
+  );
 }

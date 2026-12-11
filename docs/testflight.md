@@ -13,6 +13,8 @@ even though neither the web app nor its workflow changes.
    listing. Individual membership uses your legal name; an eligible organization
    can enrol under its legal entity name.
 2. Pick a permanent reverse-DNS bundle ID under a namespace you control.
+   For this parity build, enable **Push Notifications** and **Associated
+   Domains** on its Apple App ID before creating the distribution profile.
    Register an [explicit App ID](https://developer.apple.com/help/account/identifiers/register-an-app-id/)
    and [create the iOS app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
    with exactly that ID in App Store Connect. Do not register
@@ -37,6 +39,9 @@ even though neither the web app nor its workflow changes.
    | --- | --- | --- |
    | Variable | `APPLE_TEAM_ID` | Apple’s 10-character Team ID |
    | Variable | `IOS_BUNDLE_ID` | Registered app bundle ID |
+   | Variable | `IOS_STAGING_SUPABASE_URL` | Isolated Supabase project HTTPS URL |
+   | Variable | `IOS_STAGING_SUPABASE_PUBLISHABLE_KEY` | Publishable key from that test project, never a service key |
+   | Variable | `IOS_STAGING_RECOVERY_WEB_URL` | Isolated HTTPS web app URL, including its trailing slash |
    | Secret | `IOS_DISTRIBUTION_P12_BASE64` | Base64 of the Apple Distribution P12 |
    | Secret | `IOS_DISTRIBUTION_P12_PASSWORD` | Password for the P12 |
    | Secret | `IOS_PROVISION_PROFILE_BASE64` | Base64 of the App Store Connect profile |
@@ -61,23 +66,26 @@ in-app screens, words, layouts, defaults, decisions and outcomes. The system
 camera, file picker and permission prompts can be iOS controls, but must cover
 the same tasks and must not remove options. A successful build is not a parity test.
 
-**Known gaps in the current code (not cleared):**
+**Known differences and candidate fixes (device verification outstanding):**
 
-- The first OCR pass uses the shared secure OCR service, but recovery on the web
-  uses the browser engine. iOS currently calls ML Kit for local recovery.
-  Photographed Base Roster pages also skip the web-only grid reread on iOS,
-  and the searchable job-card PDF reader has no native equivalent.
-  Reuse the proven web processing rather than silently substituting ML Kit.
-  Preserve the existing cloud-first policy; do not send documents to a new service.
-- Device-notification controls and delivery on the web rely on the browser.
-  Native iOS hides those controls. Match enable, test, disable, shift updates,
-  and the date opened by a notification.
-- Password recovery currently hands off to the website, and the native app
-  does not read the same recovery link. Verify the full recovery and sign-in
-  flow; do not assume it works in the app because sign-in itself compiles.
+- iPhone code uses the same bundled browser engine for OCR recovery and Base
+  Roster grids, searchable job-card PDFs, and job-card rendering. The shared
+  secure OCR first pass is unchanged. Confirm the iPhone reads the same rows
+  and catches the same uncertainty; check large photos and native HEIC too.
+- iPhone device notification controls and tap routing use Apple Push
+  Notifications. Lock-screen alerts deliberately omit duty, leave and pay
+  details so a device that signed out offline cannot display private details.
+  Open the same date or notification details in the app.
+- Native password recovery shares the web reset screen. App links require the
+  signed Associated Domains entitlement, a configured HTTPS association,
+  and the exact auth redirect URL. Safari fallback remains.
+- Both platforms show the same payslip PDF action. The iPhone opens the
+  document in the app rather than a new Safari tab. The iPhone note editor
+  follows the Safari controls and preserves spaces and line breaks. System
+  Files, Photos, and permission prompts should be compared on a device.
 
-Before signing off for the first TestFlight upload, close those gaps and check
-the other platform branches. Use the same anonymised fixtures on both sides:
+Before signing off for the first TestFlight upload, verify the pre-upload
+checks and confirm the isolated staging services are ready. Use the same anonymised fixtures on both sides:
 Base Roster photos and multipage PDFs; 10-day, 7-day and 48-hour amendments;
 original job-card PDFs; and timesheets. Compare imported line/turn/book-on and
 book-off times, valid dates, flagged rows, and manual correction results. Include
@@ -95,6 +103,16 @@ first candidate, repeat the checklist on a physical iPhone before calling
 parity verified or inviting other drivers. Offline and reconnect behaviour
 is separate work and must not remove or alter existing online behaviour.
 
+## Device services before a signed build
+
+- Follow [iPhone password recovery setup](ios-password-recovery.md). The
+  host-root association file and the Supabase redirect allow-list must be
+  configured on staging before turning native recovery on. An unsigned compile does not need
+  these services. Verify recovery across a real test email before release.
+- Follow the [native push setup](native_push.md) for an authorized test backend and Apple
+  production APNs credentials for TestFlight. Keep the existing web push
+  keys and service intact. Do not copy Apple keys to an app, repo or chat.
+
 ## First run from iPad
 
 1. Once the workflow is on main, open **Actions → Roster Buddy iOS TestFlight
@@ -103,6 +121,7 @@ is separate work and must not remove or alter existing online behaviour.
 2. After completing the pre-upload parity checks, choose **main**, tick
    **web_parity_checked**, and use **upload**. Only that mode uses the
    secured environment, signs, and submits the IPA to App Store Connect.
+   It uses the isolated test backend and recovery site, not live roster data.
    If App Store Connect already has a build for this marketing version,
    check that its build number is lower than the workflow's run number and
    attempt, or bump the app version before uploading.

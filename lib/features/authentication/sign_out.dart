@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../notifications/web_push_bridge.dart';
 import 'package:flutter/material.dart';
@@ -10,10 +9,10 @@ Future<void> signOutAndResetNavigation(
   BuildContext context, {
   required Future<void> Function() signOut,
 }) async {
-  if (kIsWeb) {
+  if (WebPushBridge.supported) {
     try {
       final session = Supabase.instance.client.auth.currentSession;
-      await WebPushBridge.disable(session?.accessToken ?? '', session?.user.id ?? '');
+      await WebPushBridge.disable(session?.accessToken ?? '', session?.user.id ?? '', signOut: true);
     } catch (_) { /* Sign-out must still complete if the device is offline. */ }
   }
   await signOut();

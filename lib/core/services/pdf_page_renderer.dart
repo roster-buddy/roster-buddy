@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:pdfx/pdfx.dart';
+
+import '../../features/smart_scan/ios_browser_scanner.dart';
 
 class PdfRenderedPage {
   const PdfRenderedPage({required this.pageNumber, required this.pngBytes});
@@ -13,6 +17,11 @@ class PdfPageRenderer {
   const PdfPageRenderer();
 
   Future<Uint8List> renderPage(Uint8List pdfBytes, int pageNumber) async {
+    if (Platform.isIOS) {
+      return base64Decode(await IosBrowserScanner.run(
+        'renderPage', pdfBytes, page: pageNumber,
+      ));
+    }
     final document = await PdfDocument.openData(pdfBytes);
     try {
       final page = await document.getPage(pageNumber);
