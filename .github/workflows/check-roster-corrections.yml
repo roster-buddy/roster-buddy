@@ -1,0 +1,41 @@
+name: Check Roster Corrections
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/core/**'
+      - 'lib/features/authentication/home_screen.dart'
+      - 'lib/features/pay/roster_pay.dart'
+      - 'lib/features/smart_scan/**'
+      - 'test/**'
+      - '.github/workflows/check-roster-corrections.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roster-corrections-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          cache: true
+      - name: Test manual corrections and roster resolution
+        run: >-
+          flutter test
+          test/features/smart_scan/scan_duty_editor_test.dart
+          test/core/parser/printed_daily_report_test.dart
+          test/core/services/duty_resolver_test.dart
+          test/core/services/roster_update_service_test.dart
+          test/roster_pay_test.dart

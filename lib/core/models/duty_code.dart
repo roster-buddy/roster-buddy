@@ -350,6 +350,11 @@ class DutyCodeLibrary {
       dutyType: DutyType.training,
     ),
     DutyCodeDefinition(
+      code: 'RDW',
+      crewplanMeaning: 'Rest-day working',
+      dutyType: DutyType.working,
+    ),
+    DutyCodeDefinition(
       code: 'RW',
       crewplanMeaning: 'Rest Day Work',
       traincrewUnavailabilityMeaning: 'Rest Day Work',

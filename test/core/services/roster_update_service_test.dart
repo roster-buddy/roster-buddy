@@ -22,6 +22,21 @@ void main() {
     expect(notices.single.receivedAt, DateTime.utc(2026, 11, 2, 11));
     expect(notices.single.detail, '7D 1653–0111 T213');
   });
+  test('plain rest days do not display stale clocks; printed RDW does', () {
+    final input = row('2319', '2026-11-02T11:00:00Z');
+    RosterUpdateNotice notice(String type, {String? code}) =>
+        RosterUpdateService.fromRows(
+          [{...input, 'duty_type': type, 'amendment_code': code}],
+          payrollNumber: '52319',
+          since: DateTime.utc(2026, 11, 2),
+        ).single;
+
+    expect(notice('rest_day').detail, '7D');
+    expect(notice('working', code: 'RDW').detail, '7D 1653–0111 T213');
+    expect(notice('working', code: 'RDW').title,
+        'Rest-day working allocated on 5/11/26');
+  });
+
   test('seen or invalid identifiers do not create another alert', () {
     final notices = RosterUpdateService.fromRows([
       row('2319', '2026-11-02T11:00:00Z'),
