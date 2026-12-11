@@ -64,12 +64,16 @@ void main() {
               'manual_change_type': 'manual_change', 'remarks': 'Agreed Rest Day moved from 2026-12-03'},
             {'duty_date': '2026-12-05', 'duty_type': 'rest_day',
               'manual_change_type': 'manual_change', 'remarks': 'Mutual swap – duty swapped away'},
+          ] : path.endsWith('roster_history_hidden_entries') ? [
+            {'entry_key': 'sheet:bad-copy:2026-11-25'},
           ] : path.endsWith('document_duties') ? [
             {'duty_date': '2026-11-30', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '2210', 'payroll_number': '21910', 'book_on': '13:59', 'book_off': '23:25'},
             {'duty_date': '2026-12-02', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '209', 'payroll_number': '21910', 'book_on': '13:37', 'book_off': '23:11'},
-            {'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
+            {'id': 'bad-copy', 'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
+              'turn_number': '997', 'payroll_number': '21910', 'book_on': '04:01', 'book_off': '12:58'},
+            {'id': 'good-copy', 'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '204', 'payroll_number': '21910', 'book_on': '04:25', 'book_off': '12:58'},
             {'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '999', 'payroll_number': 'other-driver'},
@@ -98,7 +102,7 @@ void main() {
               baselineTypes.addAll(base.map((date, duty) => MapEntry(date, duty.dutyType.name)));
             })
           .timeout(const Duration(seconds: 8));
-      expect(reads, 11);
+      expect(reads, 12);
       expect(spareTurn, 'Sp');
       expect(spareMinutes, 525);
       expect(baselineTypes['2026-11-30'], 'working');
@@ -122,6 +126,7 @@ void main() {
       expect(result['2026-12-09']?.isRouteRefresh, isTrue);
       expect(result['2026-11-25']?.turnNumber, '204');
       expect(result['2026-11-25']?.bookOn, '04:25');
+      expect(allocations['2026-11-25']?.historyKey, 'sheet:good-copy:2026-11-25');
     } finally {
       if (!release.isCompleted) release.complete();
       await client.dispose();

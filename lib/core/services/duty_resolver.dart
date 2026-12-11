@@ -7,6 +7,7 @@ import '../models/duty.dart';
 import '../models/duty_type.dart';
 import '../models/roster_source.dart';
 import 'sunday_availability_service.dart';
+import 'roster_history_visibility.dart';
 
 class DutyResolver {
   DutyResolver({SupabaseClient? supabase}) : _supabaseOverride = supabase;
@@ -18,7 +19,7 @@ class DutyResolver {
   static const String _profileTableName = 'driver_profiles';
   static const String _dutyTableName = 'document_duties';
   static const String _dutyColumns =
-      'duty_date, source, duty_type, turn_number, book_on, book_off, '
+      'id, duty_date, source, duty_type, turn_number, book_on, book_off, '
       'rostered_minutes, remarks, driver_number, payroll_number, '
       'driver_name, depot, amendment_code, mileage, page_number, raw_text';
   static const String _annualLeavePeriodTableName = 'annual_leave_periods';
@@ -85,6 +86,9 @@ class DutyResolver {
       return const [];
     }
 
+    final hidden = await RosterHistoryVisibility(_supabase).load(
+      userId: user.id, start: date, end: date,
+    );
     final duties = <Duty>[];
     var cycles = <_BaseRosterCycle>[];
     final historyStart = _rosterHistoryStart(profile);
@@ -112,6 +116,7 @@ class DutyResolver {
       cycles = await _loadBaseRosters(user.id, rosterNumber, date);
       _projectBaseRosters(duties, cycles, date, date);
     }
+    duties.removeWhere((duty) => !RosterHistoryVisibility.isVisible(duty, hidden));
 
     if (driverNumber != null) {
       final String databaseDate = _databaseDate(date);
@@ -226,14 +231,16 @@ class DutyResolver {
     final List<dynamic> manualDutyResponse = await _supabase
         .from(_manualDutyTableName)
         .select(
-          'duty_date, duty_type, turn_number, book_on, book_off, '
+          'id, duty_date, duty_type, turn_number, book_on, book_off, '
           'rostered_minutes, remarks, manual_change_type, display_source, updated_at',
         )
         .eq('user_id', user.id)
         .eq('duty_date', _databaseDate(date));
 
     final Map<String, dynamic>? latestManualDuty = _latestManualDutyForDate(
-      _excludeSupersededBaseCopies(manualDutyResponse, cycles),
+      _excludeSupersededBaseCopies(manualDutyResponse, cycles).where(
+        (row) => RosterHistoryVisibility.isVisible(_manualDutyFromRow(row), hidden),
+      ),
     );
 
     if (latestManualDuty != null) {
@@ -365,7 +372,7 @@ class DutyResolver {
       _supabase
         .from(_manualDutyTableName)
         .select(
-          'duty_date, duty_type, turn_number, book_on, book_off, '
+          'id, duty_date, duty_type, turn_number, book_on, book_off, '
           'rostered_minutes, remarks, manual_change_type, display_source, updated_at',
         )
         .eq('user_id', user.id)
@@ -381,6 +388,9 @@ class DutyResolver {
       rosterStart.isAfter(end)
           ? Future.value(<_BaseRosterCycle>[])
           : _loadBaseRosters(user.id, rosterNumber, end),
+      RosterHistoryVisibility(_supabase).load(
+        userId: user.id, start: start, end: end,
+      ),
     ]);
 
     final List<Duty> duties = <Duty>[];
@@ -403,9 +413,13 @@ class DutyResolver {
     final cycles = responses[7] as List<_BaseRosterCycle>;
     _projectBaseRosters(duties, cycles, rosterStart, end);
 
+    final hidden = responses[8] as Set<String>;
+    duties.removeWhere((duty) => !RosterHistoryVisibility.isVisible(duty, hidden));
     final manualDutyResponse = _excludeSupersededBaseCopies(
       responses[4] as List<dynamic>, cycles,
-    );
+    ).where((row) => RosterHistoryVisibility.isVisible(
+      _manualDutyFromRow(row), hidden,
+    )).toList();
     if (onRosterVersions != null) {
       final base = Map<String, Duty>.of(resolveByDate(
         duties.where((duty) => duty.source == RosterSource.baseRoster),
@@ -617,7 +631,7 @@ class DutyResolver {
     final payrollNumber = _normaliseIdentifier(profile['payroll_number']);
     if (payrollNumber == null && rosterNumber == null) return null;
     final query = _supabase.from(_dutyTableName)
-        .select('id, document_id, $_dutyColumns')
+        .select('document_id, $_dutyColumns')
         .eq('duty_date', _databaseDate(day)).eq('source', 'base_roster');
     final filter = applicableDutyFilter(payrollNumber: payrollNumber, rosterNumber: rosterNumber);
     final rows = await (filter == null ? query : query.or(filter));
@@ -635,7 +649,7 @@ class DutyResolver {
   ) async {
     if (rosterNumber == null) return [];
     final activations = await _supabase.from('base_rosters')
-        .select('document_id, commencement_date, start_week_number, swap_partner_week_number, starts_with_line, created_at')
+        .select('id, document_id, commencement_date, start_week_number, swap_partner_week_number, starts_with_line, created_at')
         .eq('user_id', userId)
         .lte('commencement_date', _databaseDate(end))
         .order('commencement_date', ascending: false)
@@ -669,7 +683,8 @@ class DutyResolver {
         if (result.canImport) {
           starts.add(start);
           cycles.add(_BaseRosterCycle(DateTime.parse(start), result.duties,
-              documentId: id, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
+              documentId: id, activationId: activation['id'].toString(),
+              activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? '')));
         }
         continue;
       }
@@ -681,7 +696,8 @@ class DutyResolver {
       if (rows.isEmpty) continue;
       starts.add(start);
       cycles.add(_BaseRosterCycle(DateTime.parse(start), rows.map(_dutyFromRow),
-          documentId: id, activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
+          documentId: id, activationId: activation['id'].toString(),
+              activatedAt: DateTime.tryParse(activation['created_at']?.toString() ?? ''),
           printed: false));
     }
     // A newly activated roster replaces older schedules from its start date,
@@ -1427,6 +1443,9 @@ class DutyResolver {
 
     return Duty(
       date: DateTime.parse(dateValue),
+      historyKey: RosterHistoryVisibility.manualVersionKey(
+        row, DateTime.parse(dateValue),
+      ),
       source: row['display_source'] == 'base' && row['duty_type'] != 'annual_leave'
           ? RosterSource.baseRoster
           : RosterSource.manual,
@@ -1514,6 +1533,9 @@ class DutyResolver {
 
     return Duty(
       date: DateTime.parse(dateValue),
+      historyKey: RosterHistoryVisibility.recordKey(
+        'sheet', row['id'], DateTime.parse(dateValue),
+      ),
       source: _rosterSource(row['source']),
       dutyType: _dutyType(row['duty_type']),
       turnNumber: _nullableString(row['turn_number']),
@@ -1643,7 +1665,7 @@ class DutyResolverException implements Exception {
 }
 
 class _BaseRosterCycle {
-  _BaseRosterCycle(this.start, Iterable<Duty> duties, {required this.documentId, this.activatedAt, this.printed = true}) {
+  _BaseRosterCycle(this.start, Iterable<Duty> duties, {required this.documentId, required this.activationId, this.activatedAt, this.printed = true}) {
     var lastDay = 0;
     for (final duty in duties) {
       final offset = _dayOffset(duty.date);
@@ -1657,6 +1679,7 @@ class _BaseRosterCycle {
   final DateTime start;
   final DateTime? activatedAt;
   final String documentId;
+  final String activationId;
   final bool printed;
   final days = <int, Duty>{};
   late final int length;
@@ -1666,5 +1689,10 @@ class _BaseRosterCycle {
           .difference(DateTime.utc(start.year, start.month, start.day)).inDays;
 
   Duty? dutyOn(DateTime date) =>
-      days[_dayOffset(date) % length]?.copyWith(date: date);
+      days[_dayOffset(date) % length]?.copyWith(
+        date: date,
+        historyKey: RosterHistoryVisibility.recordKey(
+          'base', '$documentId:$activationId', date,
+        ),
+      );
 }

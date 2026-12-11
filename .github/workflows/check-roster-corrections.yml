@@ -37,5 +37,8 @@ jobs:
           test/features/smart_scan/scan_duty_editor_test.dart
           test/core/parser/printed_daily_report_test.dart
           test/core/services/duty_resolver_test.dart
+          test/core/services/duty_resolver_loading_test.dart
+          test/core/services/roster_history_visibility_test.dart
+          test/features/roster/roster_history_delete_button_test.dart
           test/core/services/roster_update_service_test.dart
           test/roster_pay_test.dart
