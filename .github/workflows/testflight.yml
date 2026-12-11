@@ -1,0 +1,213 @@
+name: Roster Buddy iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify an unsigned build, or sign and upload to TestFlight
+        type: choice
+        options: [verify, upload]
+        default: verify
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roster-buddy-testflight
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: inputs.mode == 'verify'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+      - name: Verify unsigned iPhone build
+        run: flutter build ios --release --no-codesign
+
+  upload:
+    if: inputs.mode == 'upload'
+    runs-on: macos-26
+    timeout-minutes: 40
+    environment: testflight
+    steps:
+      - name: Require the trusted main branch
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REPOSITORY" != "roster-buddy/roster-buddy" || "$REF" != "refs/heads/main" ]]; then
+            echo "::error::TestFlight uploads must run from roster-buddy/roster-buddy main."
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+      - name: Check Xcode and resolve dependencies
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          flutter pub get --enforce-lockfile
+
+      - name: Install and validate Apple signing assets
+        env:
+          CERT_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          APP_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in CERT_BASE64 CERT_PASSWORD PROFILE_BASE64 APP_BUNDLE_ID TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing TestFlight environment configuration for $name. See docs/testflight.md."
+              exit 1
+            fi
+          done
+          dir="$RUNNER_TEMP/roster-signing"
+          mkdir -p "$dir"
+          trap 'rm -f "$dir/distribution.p12"' EXIT
+          printf '%s' "$CERT_BASE64" | base64 -D > "$dir/distribution.p12"
+          printf '%s' "$PROFILE_BASE64" | base64 -D > "$dir/profile.mobileprovision"
+          security cms -D -i "$dir/profile.mobileprovision" -o "$dir/profile.plist"
+
+          python3 - <<'PY'
+          import datetime as dt
+          import os
+          from pathlib import Path
+          import plistlib
+          import re
+          import uuid
+
+          bundle, team = os.environ["APP_BUNDLE_ID"], os.environ["TEAM_ID"]
+          if not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle) or bundle.startswith("com.example."):
+              raise SystemExit("Set IOS_BUNDLE_ID to a permanent, registered Apple bundle ID.")
+          if not re.fullmatch(r"[A-Z0-9]{10}", team):
+              raise SystemExit("APPLE_TEAM_ID must be the 10-character Apple team ID.")
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "roster-signing"
+          with (work / "profile.plist").open("rb") as f:
+              profile = plistlib.load(f)
+          ent = profile["Entitlements"]
+          prefix = ent.get("application-identifier", "").split(".", 1)[0]
+          if (team not in profile.get("TeamIdentifier", [])
+              or ent.get("com.apple.developer.team-identifier") != team
+              or prefix not in profile.get("ApplicationIdentifierPrefix", [])
+              or ent.get("application-identifier") != f"{prefix}.{bundle}"):
+              raise SystemExit("The profile doesn’t match the configured team and app ID.")
+          if ent.get("get-task-allow") is not False or profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices"):
+              raise SystemExit("Use an App Store Connect distribution profile, not a development, ad hoc or enterprise profile.")
+          if profile["ExpirationDate"].replace(tzinfo=dt.timezone.utc) <= dt.datetime.now(dt.timezone.utc):
+              raise SystemExit("The Apple provisioning profile has expired.")
+          profile_uuid = str(uuid.UUID(profile["UUID"])).upper()
+          (work / "profile-uuid").write_text(profile_uuid)
+
+          # Apply signing only to Runner's Release config, in the ephemeral checkout.
+          project = Path("ios/Runner.xcodeproj/project.pbxproj")
+          src = project.read_text()
+          pattern = r"(?ms)(^\t\t97C147071CF9000F007C117D /\* Release \*/ = \{)(.*?)(^\t\t\};)"
+          def configure(match):
+              body = match.group(2)
+              if body.count("PRODUCT_BUNDLE_IDENTIFIER = com.example.rosterBuddy;") != 1:
+                  raise SystemExit("Runner Release bundle setting changed; review the TestFlight signing setup.")
+              if re.search(r"(?m)^\s*(?:CODE_SIGN_STYLE|DEVELOPMENT_TEAM|PROVISIONING_PROFILE_SPECIFIER)\s*=", body):
+                  raise SystemExit("Runner Release signing already configured; review before overriding it.")
+              settings = [
+                  f"PRODUCT_BUNDLE_IDENTIFIER = {bundle};",
+                  "CODE_SIGN_STYLE = Manual;",
+                  '"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";',
+                  f"DEVELOPMENT_TEAM = {team};",
+                  f'PROVISIONING_PROFILE_SPECIFIER = "{profile_uuid}";',
+              ]
+              body = body.replace("PRODUCT_BUNDLE_IDENTIFIER = com.example.rosterBuddy;", "\n\t\t\t\t".join(settings))
+              return match.group(1) + body + match.group(3)
+          updated, count = re.subn(pattern, configure, src)
+          if count != 1:
+              raise SystemExit("Could not locate the Runner Release configuration.")
+          project.write_text(updated)
+          with (work / "ExportOptions.plist").open("wb") as f:
+              plistlib.dump({
+                  "method": "app-store-connect",
+                  "destination": "export",
+                  "signingStyle": "manual",
+                  "signingCertificate": "Apple Distribution",
+                  "teamID": team,
+                  "provisioningProfiles": {bundle: profile_uuid},
+                  "manageAppVersionAndBuildNumber": False,
+              }, f)
+          PY
+
+          profile_uuid="$(cat "$dir/profile-uuid")"
+          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          cp "$dir/profile.mobileprovision" "$profile_dir/$profile_uuid.mobileprovision"
+          keychain="$dir/testflight.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$dir/distribution.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          if ! security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution:'; then
+            echo "::error::No valid Apple Distribution signing identity in the provided P12."
+            exit 1
+          fi
+
+      - name: Archive and sign the iPhone build
+        run: |
+          set -euo pipefail
+          flutter build ipa --release --no-pub \
+            --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
+            --export-options-plist "$RUNNER_TEMP/roster-signing/ExportOptions.plist"
+
+      - name: Upload signed IPA to App Store Connect
+        env:
+          API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          API_KEY_BASE64: ${{ secrets.ASC_API_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ ! "$API_KEY_ID" =~ ^[A-Z0-9]+$ || ! "$API_ISSUER_ID" =~ ^[0-9A-Fa-f-]{36}$ || -z "$API_KEY_BASE64" ]]; then
+            echo "::error::Set the App Store Connect API key ID, issuer ID and base64 private key."
+            exit 1
+          fi
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          key="$keys/AuthKey_$API_KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$API_KEY_BASE64" | base64 -D > "$key"
+          shopt -s nullglob
+          ipas=(build/ios/ipa/*.ipa)
+          if [[ "${#ipas[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one signed IPA."
+            exit 1
+          fi
+          xcrun altool --upload-app --type ios --file "${ipas[0]}" \
+            --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID"
+          echo "Upload submitted. Check TestFlight in App Store Connect for processing or any outstanding requirements." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up runner signing materials
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/roster-signing"
+          if [[ -f "$dir/profile-uuid" ]]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$(cat "$dir/profile-uuid").mobileprovision"
+          fi
+          if [[ -e "$dir/testflight.keychain-db" ]]; then
+            security delete-keychain "$dir/testflight.keychain-db"
+          fi
+          rm -rf "$dir"
