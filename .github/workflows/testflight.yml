@@ -9,6 +9,10 @@ on:
         options: [verify, upload]
         default: verify
         required: true
+      web_parity_checked:
+        description: Confirm the web-parity release checks before uploading
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,13 +42,18 @@ jobs:
     timeout-minutes: 40
     environment: testflight
     steps:
-      - name: Require the trusted main branch
+      - name: Require trusted main and web-parity sign-off
         env:
           REPOSITORY: ${{ github.repository }}
           REF: ${{ github.ref }}
+          WEB_PARITY_CHECKED: ${{ inputs.web_parity_checked }}
         run: |
           if [[ "$REPOSITORY" != "roster-buddy/roster-buddy" || "$REF" != "refs/heads/main" ]]; then
             echo "::error::TestFlight uploads must run from roster-buddy/roster-buddy main."
+            exit 1
+          fi
+          if [[ "$WEB_PARITY_CHECKED" != "true" ]]; then
+            echo "::error::Complete the web-parity checks in docs/testflight.md before uploading."
             exit 1
           fi
 
