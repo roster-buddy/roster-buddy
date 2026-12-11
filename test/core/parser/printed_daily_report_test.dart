@@ -10,6 +10,21 @@ void main() {
   final parser = DailyAmendmentParser(
     documentType: DocumentType.sevenDayAmendment,
   );
+  test('recognises printed RDW as a working duty, not a plain rest day', () async {
+    final result = await parser.parse(pageText: const [
+      'Report for Tuesday 22/12/26 in All Links\n'
+          'A Example 6789 WOD RDW 207 05:16 14:08',
+    ]);
+    expect(result.hasBlockingWarnings, isFalse);
+    final duty = result.duties.single;
+    expect(duty.dutyType, DutyType.working);
+    expect(duty.amendmentCode, 'RDW');
+    expect(duty.isRestDayWorking, isTrue);
+    expect(duty.turnNumber, '207');
+    expect(duty.bookOn, '05:16');
+    expect(duty.bookOff, '14:08');
+  });
+
   test('leading OCR punctuation preserves a complete overnight turn', () async {
     final result = await parser.parse(pageText: const [
       'Report for Monday 30/11/26 in All Links\n'

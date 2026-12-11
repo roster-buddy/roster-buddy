@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/models/duty.dart';
+import '../../core/models/duty_code.dart';
 import '../../core/parser/parser_utils.dart';
 import '../../core/models/duty_type.dart';
 import '../../core/models/roster_source.dart';
@@ -27,7 +28,9 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _date, _pay, _turn, _on, _off;
   late DutyType _type;
-  String? _availabilityCode;
+  String? _specialCode;
+
+  bool get _isRdw => _specialCode == 'RDW';
   @override
   void initState() {
     super.initState();
@@ -44,8 +47,14 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
     _on = TextEditingController(text: d?.bookOn ?? '');
     _off = TextEditingController(text: d?.bookOff ?? '');
     _type = d?.dutyType ?? DutyType.working;
-    _availabilityCode = ['ND', 'NDNA'].contains(d?.amendmentCode)
-        ? d?.amendmentCode : null;
+    _specialCode = switch (d?.amendmentCode?.trim().toUpperCase()) {
+      'ND' => 'ND',
+      'NDNA' => 'NDNA',
+      'RW' || 'RDW' when _type == DutyType.working => 'RDW',
+      _ => null,
+    };
+    if (_specialCode == 'ND') _type = DutyType.restDay;
+    if (_specialCode == 'NDNA') _type = DutyType.unavailable;
   }
 
   @override
@@ -69,15 +78,35 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
 
   String? _clock(String? value) {
     final text = value?.trim() ?? '';
-    if (text.isEmpty) return null;
+    if (text.isEmpty) return _isRdw ? 'Enter the booked time for RDW' : null;
     if (RegExp(r'^(?:[01]\d|2[0-3]):?[0-5]\d$').hasMatch(text)) return null;
     return 'Use HH:mm or HHmm';
   }
 
+  String? _amendmentCode() {
+    if (_specialCode != null) return _specialCode;
+
+    final initial = widget.initial;
+    final previous = initial?.amendmentCode;
+    final normalised = previous?.trim().toUpperCase();
+    // These codes are explicit choices. Changing back to the plain day type
+    // must not keep the special status merely because their duty types match.
+    final wasSpecial = const {'RDW', 'RW', 'ND', 'NDNA'}.contains(normalised);
+    if (!wasSpecial &&
+        previous != null &&
+        _type == initial?.dutyType &&
+        (_type.countsAsWorking ||
+            DutyCodeLibrary.dutyTypeFor(previous) == _type)) {
+      return previous;
+    }
+    return _type == DutyType.annualLeave ? 'ALD' : null;
+  }
+
   void _save() {
     if (!_form.currentState!.validate()) return;
-    final start = ParserUtils.normaliseTime(_on.text);
-    final end = ParserUtils.normaliseTime(_off.text);
+    final hasShift = _type.countsAsWorking;
+    final start = hasShift ? ParserUtils.normaliseTime(_on.text) : null;
+    final end = hasShift ? ParserUtils.normaliseTime(_off.text) : null;
     final minutes = start == null || end == null
         ? null
         : ParserUtils.calculateDutyMinutes(start, end);
@@ -91,18 +120,17 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
         driverName: widget.initial?.driverName,
         driverNumber: widget.initial?.driverNumber,
         depot: widget.initial?.depot,
-        turnNumber: _optional(_turn.text),
+        turnNumber: hasShift ? _optional(_turn.text) : null,
         bookOn: start,
         bookOff: end,
         rosteredMinutes: minutes,
-        amendmentCode: _availabilityCode ?? (_type == DutyType.annualLeave
-            ? 'ALD'
-            : (_type == widget.initial?.dutyType ? widget.initial?.amendmentCode : null)),
-        remarks: _availabilityCode == 'ND'
-            ? 'No shift allocated — available to work'
-            : _availabilityCode == 'NDNA'
-            ? 'No shift allocated — not available to work'
-            : 'Checked against the document',
+        amendmentCode: _amendmentCode(),
+        remarks: switch (_specialCode) {
+          'ND' => 'No shift allocated — available to work',
+          'NDNA' => 'No shift allocated — not available to work',
+          'RDW' => 'Rest day working (RDW) — checked against the document',
+          _ => 'Checked against the document',
+        },
         rawText: widget.initial?.rawText ?? widget.scannedRow,
         pageNumber: widget.initial?.pageNumber,
       ),
@@ -137,7 +165,7 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
                   : 'Enter the payroll number',
             ),
             DropdownButtonFormField<String>(
-              initialValue: _availabilityCode ?? _type.name,
+              initialValue: _specialCode ?? _type.name,
               decoration: const InputDecoration(labelText: 'Day type'),
               items:
                   [
@@ -164,6 +192,10 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
                       )
                       .toList()
                       ..addAll(const [
+                        DropdownMenuItem(
+                          value: 'RDW',
+                          child: Text('Rest-day working (RDW)'),
+                        ),
                         DropdownMenuItem(value: 'ND', child: Text('ND — available, no shift allocated')),
                         DropdownMenuItem(value: 'NDNA', child: Text('NDNA — unavailable, no shift allocated')),
                       ]),
@@ -172,31 +204,42 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
               onChanged: (v) {
                 if (v != null) {
                   setState(() {
-                  _availabilityCode = ['ND', 'NDNA'].contains(v) ? v : null;
-                  _type = v == 'ND' ? DutyType.restDay
-                      : v == 'NDNA' ? DutyType.unavailable
-                      : DutyType.values.byName(v);
+                    _specialCode = const {'RDW', 'ND', 'NDNA'}.contains(v)
+                        ? v
+                        : null;
+                    _type = switch (v) {
+                      'RDW' => DutyType.working,
+                      'ND' => DutyType.restDay,
+                      'NDNA' => DutyType.unavailable,
+                      _ => DutyType.values.byName(v),
+                    };
                   });
                 }
               },
             ),
-            TextFormField(
-              controller: _turn,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Turn'),
-            ),
-            TextFormField(
-              controller: _on,
-              keyboardType: TextInputType.datetime,
-              decoration: const InputDecoration(labelText: 'Start (optional)'),
-              validator: _clock,
-            ),
-            TextFormField(
-              controller: _off,
-              keyboardType: TextInputType.datetime,
-              decoration: const InputDecoration(labelText: 'End (optional)'),
-              validator: _clock,
-            ),
+            if (_type.countsAsWorking) ...[
+              TextFormField(
+                controller: _turn,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(labelText: 'Turn'),
+              ),
+              TextFormField(
+                controller: _on,
+                keyboardType: TextInputType.datetime,
+                decoration: InputDecoration(
+                  labelText: _isRdw ? 'Start' : 'Start (optional)',
+                ),
+                validator: _clock,
+              ),
+              TextFormField(
+                controller: _off,
+                keyboardType: TextInputType.datetime,
+                decoration: InputDecoration(
+                  labelText: _isRdw ? 'End' : 'End (optional)',
+                ),
+                validator: _clock,
+              ),
+            ],
           ],
         ),
       ),

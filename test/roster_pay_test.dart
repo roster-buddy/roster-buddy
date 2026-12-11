@@ -40,6 +40,23 @@ void main() {
     expect(period.offset(-1).end, DateTime.utc(2026, 10, 3));
   });
 
+  test('an explicit Saturday RDW is classified separately from a normal duty', () {
+    final printed = Duty(
+      date: DateTime(2026, 12, 19),
+      source: RosterSource.sevenDay,
+      dutyType: DutyType.working,
+      amendmentCode: 'RDW',
+      turnNumber: '207',
+      bookOn: '05:16',
+      bookOff: '14:08',
+    );
+    expect(measurePayTurn(printed, null, printed).restDay, isTrue);
+    expect(measurePayTurn(printed, null, printed).overtime, 0);
+    final ordinary = duty(printed.date, '05:16', '14:08',
+        source: RosterSource.sevenDay, turn: '207');
+    expect(measurePayTurn(ordinary, null, ordinary).restDay, isFalse);
+  });
+
   test('Home displays the previous period through the end of payday', () {
     final previousEnd = DateTime.utc(2026, 11, 28);
     for (final day in [

@@ -62,7 +62,10 @@ class RosterUpdateNotice {
       ? '$source confirms your annual leave'
       : kind.endsWith('_not_shown')
       ? '$source shows $sheetDutyLabel. Check the uploaded sheet or follow up with Rosters.'
-      : RosterNotificationText.detail(source, start, finish, turn);
+      : const {'rest_day', 'annual_leave', 'unavailable', 'sick', 'public_holiday'}
+            .contains(dutyType)
+          ? source
+          : RosterNotificationText.detail(source, start, finish, turn);
 }
 
 class RosterUpdateService {

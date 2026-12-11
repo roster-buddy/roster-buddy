@@ -150,6 +150,11 @@ class Duty {
     return notes.split('\n').skip(1).join('\n');
   }
 
+  bool get isRestDayWorking =>
+      dutyType.countsAsWorking &&
+      (const {'RDW', 'RW'}.contains(amendmentCode?.trim().toUpperCase()) ||
+          (remarks ?? '').toUpperCase().contains('(RDW)'));
+
   bool get hasTimes => bookOn != null && bookOff != null;
 
   bool get hasDriverIdentity =>

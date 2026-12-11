@@ -219,9 +219,9 @@ measurePayTurn(Duty duty, Duty? base, Duty? allocation) {
   final payrollBooking = confirmedPayrollBooking(duty);
   final restDay = working && !sunday &&
       (payroll == 'RW' || (payroll == null &&
-          duty.date.weekday <= DateTime.friday &&
-          (base?.dutyType == DutyType.restDay ||
-              (duty.remarks ?? '').toUpperCase().contains('(RDW)'))));
+          (duty.isRestDayWorking ||
+              (duty.date.weekday <= DateTime.friday &&
+                  base?.dutyType == DutyType.restDay))));
   final spare =
       base?.isSpare == true;
   final bookedDuty = restDay
