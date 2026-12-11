@@ -51,12 +51,57 @@ even though neither the web app nor its workflow changes.
    Store the originals securely and remove temporary copies. Consider requiring
    approval in the environment if there is a second trusted maintainer.
 
+## First-beta parity with the live web app
+
+The [published web build](https://roster-buddy.github.io/roster-buddy/) reported
+revision [`b0f971f`](https://github.com/roster-buddy/roster-buddy/commit/b0f971f3f0e255726f32e1facc855a3eb00efe95)
+on 11 December 2026. Compare against the currently published revision if it
+advances, and record the web and iOS revisions with the results. Keep the same
+in-app screens, words, layouts, defaults, decisions and outcomes. The system
+camera, file picker and permission prompts can be iOS controls, but must cover
+the same tasks and must not remove options. A successful build is not a parity test.
+
+**Known gaps in the current code (not cleared):**
+
+- The first OCR pass uses the shared secure OCR service, but recovery on the web
+  uses the browser engine. iOS currently calls ML Kit for local recovery.
+  Photographed Base Roster pages also skip the web-only grid reread on iOS,
+  and the searchable job-card PDF reader has no native equivalent.
+  Reuse the proven web processing rather than silently substituting ML Kit.
+  Preserve the existing cloud-first policy; do not send documents to a new service.
+- Device-notification controls and delivery on the web rely on the browser.
+  Native iOS hides those controls. Match enable, test, disable, shift updates,
+  and the date opened by a notification.
+- Password recovery currently hands off to the website, and the native app
+  does not read the same recovery link. Verify the full recovery and sign-in
+  flow; do not assume it works in the app because sign-in itself compiles.
+
+Before signing off for the first TestFlight upload, close those gaps and check
+the other platform branches. Use the same anonymised fixtures on both sides:
+Base Roster photos and multipage PDFs; 10-day, 7-day and 48-hour amendments;
+original job-card PDFs; and timesheets. Compare imported line/turn/book-on and
+book-off times, valid dates, flagged rows, and manual correction results. Include
+the full Base Roster grid and the partly unreadable 48-hour row regression.
+Check upload capture/import, Home and Calendar (light/dark and long notes),
+roster history and priority, leave/RDW actions, pay and notifications against
+the live web behaviour. Pay checks include a shorter 8:20 allocation worked
+for 9:00 yielding 40 minutes and a longer allocation using the 8:45 Spare
+threshold. Compare shared roster publication using two test accounts, not
+production roster changes. Do not commit staff documents or payroll records.
+
+Run the unsigned build and regression checks before upload; leave
+`web_parity_checked` off while any known gap is open. After Apple processes the
+first candidate, repeat the checklist on a physical iPhone before calling
+parity verified or inviting other drivers. Offline and reconnect behaviour
+is separate work and must not remove or alter existing online behaviour.
+
 ## First run from iPad
 
 1. Once the workflow is on main, open **Actions → Roster Buddy iOS TestFlight
    → Run workflow**. Use **verify** first. It builds an unsigned iPhone version
    and does not use Apple credentials or upload anything.
-2. When ready, choose **main** and use **upload**. Only that mode uses the
+2. After completing the pre-upload parity checks, choose **main**, tick
+   **web_parity_checked**, and use **upload**. Only that mode uses the
    secured environment, signs, and submits the IPA to App Store Connect.
    If App Store Connect already has a build for this marketing version,
    check that its build number is lower than the workflow's run number and
