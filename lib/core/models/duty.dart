@@ -50,6 +50,8 @@ class Duty {
     this.mileage,
     this.pageNumber,
     this.rawText,
+    this.historyKey,
+    this.historyAliasKeys = const [],
   });
 
   final DateTime date;
@@ -115,6 +117,12 @@ class Duty {
 
   /// Original OCR row or cell text retained for review and troubleshooting.
   final String? rawText;
+
+  /// Stable identity of one dated entry; never used to match a driver.
+  final String? historyKey;
+
+  /// Existing rows represented by the same visible history card.
+  final List<String> historyAliasKeys;
 
   static final RegExp _amendedTurn = RegExp(
     r'\bAmended\s+Turn\b',
@@ -207,6 +215,8 @@ class Duty {
     String? mileage,
     int? pageNumber,
     String? rawText,
+    String? historyKey,
+    List<String>? historyAliasKeys,
   }) {
     return Duty(
       date: date ?? this.date,
@@ -225,6 +235,8 @@ class Duty {
       mileage: mileage ?? this.mileage,
       pageNumber: pageNumber ?? this.pageNumber,
       rawText: rawText ?? this.rawText,
+      historyKey: historyKey ?? this.historyKey,
+      historyAliasKeys: historyAliasKeys ?? this.historyAliasKeys,
     );
   }
 
