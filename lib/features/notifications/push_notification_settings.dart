@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'web_push_bridge.dart';
@@ -10,7 +9,7 @@ class PushNotificationSettings extends StatefulWidget {
 class _PushNotificationSettingsState extends State<PushNotificationSettings> {
  String _state='loading',_message='Checking notification support…';
  bool _busy=false;
- @override void initState(){super.initState();if(kIsWeb) _load();}
+ @override void initState(){super.initState();if(WebPushBridge.supported) _load();}
  Future<void> _load() async {
    try {
      final user=Supabase.instance.client.auth.currentUser?.id ?? '';
@@ -37,7 +36,7 @@ class _PushNotificationSettingsState extends State<PushNotificationSettings> {
    } finally {if(mounted) setState(()=>_busy=false);}
  }
  @override Widget build(BuildContext context){
-   if(!kIsWeb) return const SizedBox.shrink();
+   if(!WebPushBridge.supported) return const SizedBox.shrink();
    return Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(
      crossAxisAlignment:CrossAxisAlignment.stretch,children:[
        const Text('Device notifications',style:TextStyle(fontWeight:FontWeight.w800,fontSize:18)),

@@ -1,6 +1,5 @@
 import '../../core/services/printed_roster_identity.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/formatters/roster_date_format.dart';
 import '../../core/models/document_type.dart';
@@ -344,8 +343,10 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       if (_type == DocumentType.baseRoster &&
           !_baseRosterOrientationChecked &&
           widget.readDocument == null &&
-          (kIsWeb || widget.upload.fileName.toLowerCase().endsWith('.pdf'))) {
-        if (kIsWeb && (widget.upload.photoPages.isNotEmpty ||
+          (SmartScanEngine.supportsBaseRosterPhotoGrid ||
+              widget.upload.fileName.toLowerCase().endsWith('.pdf'))) {
+        if (SmartScanEngine.supportsBaseRosterPhotoGrid &&
+            (widget.upload.photoPages.isNotEmpty ||
             !widget.upload.fileName.toLowerCase().endsWith('.pdf'))) {
           final photos = widget.upload.photoPages.isEmpty
               ? [widget.upload] : widget.upload.photoPages;
@@ -362,7 +363,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
             ));
             if (!mounted) return;
           }
-          _pages = SmartScanEngine.recoverBaseRosterPages(scanned);
+          _pages = await SmartScanEngine.recoverBaseRosterPages(scanned);
+          if (!mounted) return;
         } else {
           _pages = await SmartScanEngine.recogniseBaseRosterPdf(
             bytes: widget.upload.bytes,
