@@ -67,6 +67,12 @@ class Duty {
   static bool isSpareTurn(String? value) =>
       const {'217', '218', '219', '220', '616', '617', 'SP', 'SPARE'}.contains(value?.trim().toUpperCase());
 
+  static bool isStandbyTurn(String? value) =>
+      const {'9001', '9002', '9003', '9004', 'STANDBY'}
+          .contains(value?.trim().toUpperCase());
+
+  bool get isStandby => dutyType.countsAsWorking && isStandbyTurn(turnNumber);
+
   static bool isSafetyBriefTurn(String? value) =>
       const {'227', '228', '229', '230', 'BRIEF'}.contains(value?.trim().toUpperCase());
 
@@ -77,14 +83,14 @@ class Duty {
       (isSpareTurn(turnNumber) ||
           const {'SP', 'SPARE'}.contains(amendmentCode?.trim().toUpperCase()));
 
-  String? get displayTurnNumber => isRouteRefresh ? 'RR'
+  String? get displayTurnNumber => isStandby ? 'Standby' : isRouteRefresh ? 'RR'
       : isSafetyBrief ? 'Brief' : isSpare ? 'Spare' : turnNumber?.trim();
 
   String? get displayTurnLabel {
     final label = displayTurnNumber;
     return label == null || label.isEmpty
         ? null
-        : isRouteRefresh || isSafetyBrief || isSpare ? label : 'Turn $label';
+        : isStandby || isRouteRefresh || isSafetyBrief || isSpare ? label : 'Turn $label';
   }
 
   /// Times are stored in 24-hour HH:mm format.

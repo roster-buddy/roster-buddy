@@ -47,7 +47,13 @@ class RosterJobSummary extends StatelessWidget {
         _time(duty.bookOff),
         if (showTurn) duty.displayTurnNumber?.isNotEmpty == true ? duty.displayTurnNumber! : '—',
       ])
-        Text(
+        if (value == 'Standby')
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, maxLines: 1,
+              style: TextStyle(color: foreground, fontSize: fontSize, fontWeight: FontWeight.w800, height: 1.25)),
+          )
+        else Text(
           value,
           textAlign: TextAlign.center,
           maxLines: 1,

@@ -10949,7 +10949,7 @@ class _CalendarPageState extends State<_CalendarPage> {
   String _shortDutyLabel(Duty duty) {
     switch (duty.dutyType) {
       case DutyType.working:
-        return duty.isRouteRefresh ? 'RR' : duty.isSafetyBrief ? 'Brief' : duty.isSpare ? 'Spare' :
+        return duty.isStandby ? 'Standby' : duty.isRouteRefresh ? 'RR' : duty.isSafetyBrief ? 'Brief' : duty.isSpare ? 'Spare' :
             (duty.displayTurnNumber?.isNotEmpty == true
                 ? 'T${duty.displayTurnNumber}'
                 : 'Duty');

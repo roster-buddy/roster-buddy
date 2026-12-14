@@ -5,6 +5,24 @@ import '../../../lib/core/models/duty_type.dart';
 import '../../../lib/core/models/roster_source.dart';
 
 void main() {
+  test('standby turns display a label but retain the original numeric code', () {
+    for (final code in ['9001', '9002', '9003', '9004']) {
+      final duty = Duty(date: DateTime(2026, 12, 19),
+        source: RosterSource.baseRoster, dutyType: DutyType.working,
+        turnNumber: code, bookOn: '16:19', bookOff: '01:04');
+      expect(duty.isStandby, isTrue);
+      expect(duty.displayTurnNumber, 'Standby');
+      expect(duty.displayTurnLabel, 'Standby');
+      expect(duty.turnNumber, code);
+      expect(duty.bookOn, '16:19');
+      expect(duty.bookOff, '01:04');
+      expect(duty.isSpare, isFalse);
+    }
+    for (final code in ['9000', '9005', '204']) {
+      expect(Duty.isStandbyTurn(code), isFalse);
+    }
+  });
+
   test('safety brief turns are displayed as Brief, not spare or route refresh', () {
     for (final code in ['227', '228', '229', '230']) {
       for (final type in [DutyType.working, DutyType.training]) {

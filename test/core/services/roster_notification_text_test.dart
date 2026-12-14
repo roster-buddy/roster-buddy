@@ -3,6 +3,15 @@ import 'package:roster_buddy/core/models/duty_code.dart';
 import 'package:roster_buddy/core/services/roster_notification_text.dart';
 
 void main() {
+  test('standby shift notices use the short Standby label', () {
+    for (final code in ['9001', '9002', '9003', '9004']) {
+      expect(RosterNotificationText.detail('7D', '16:19', '01:04', code),
+        '7D 1619–0104 Standby');
+    }
+    expect(RosterNotificationText.detail('7D', '16:19', '01:04', '9005'),
+      '7D 1619–0104 T9005');
+  });
+
   test('numbered spare and safety brief notifications use short labels', () {
     for (final turn in ['217', '218', '219', '220', '616', '617']) {
       expect(RosterNotificationText.detail('7D', '12:00', '20:45', turn), '7D 1200–2045 Spare');
