@@ -197,6 +197,46 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
   );
 }
 
+/// Headline shows the expected payday figure, with earnings to date below.
+class PayTakeHomeSummary extends StatelessWidget {
+  const PayTakeHomeSummary({required this.projected, required this.toDate, super.key});
+
+  final double? projected;
+  final double? toDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PayAccentCard(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Projected take-home', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              projected == null
+                  ? 'Unavailable for this tax code or year'
+                  : payMoney(projected!),
+              style: projected == null
+                  ? theme.textTheme.bodyLarge
+                  : theme.textTheme.headlineMedium,
+            ),
+            const Divider(height: 20),
+            Text('Take-home pay to date', style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 4),
+            Text(
+              toDate == null ? 'Unavailable' : payMoney(toDate!),
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class PayCalculatorPage extends StatefulWidget {
   const PayCalculatorPage({
     required this.store,
@@ -310,16 +350,9 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                     trailing: const Icon(Icons.chevron_right),
                   )
                 else ...[
-                  PayAccentCard(
-                    child: ListTile(
-                      title: const Text('Estimated take-home'),
-                      subtitle: Text(
-                        estimate.net == null
-                            ? 'Unavailable for this tax code or year'
-                            : payMoney(estimate.net!),
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                    ),
+                  PayTakeHomeSummary(
+                    projected: estimate.projected.net,
+                    toDate: estimate.net,
                   ),
                   Card(
                     child: Column(
@@ -355,8 +388,6 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                         _amount('Gross pay', estimate.gross),
                         if (estimate.plannedRestDays.isNotEmpty) ...[
                           _amount('Projected gross pay', estimate.projected.gross),
-                          if (estimate.projected.net case final projectedNet?)
-                            _amount('Projected take-home', projectedNet),
                         ],
                       ],
                     ),
