@@ -5448,7 +5448,8 @@ class _DutyHistorySectionState extends State<RosterHistorySection> {
     );
     if (!context.mounted) return;
     if (changed) {
-      setState(() => _future = load());
+      final refreshedHistory = load();
+      setState(() { _future = refreshedHistory; });
       // Refresh the underlying roster only after the user closes history.
       // A changed current duty makes the old day summary obsolete.
       if (action == null && currentChanged && ModalRoute.of(context)?.isCurrent == true &&
