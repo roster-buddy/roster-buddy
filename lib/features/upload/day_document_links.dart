@@ -3,14 +3,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'document_opener.dart';
 import '../../core/widgets/day_details_panel.dart';
 import '../../core/services/duty_resolver.dart';
+import '../../core/services/job_card_service.dart';
+import '../../core/models/job_card.dart';
 
 class DayDocumentLinks extends StatefulWidget {
-  const DayDocumentLinks({required this.date, this.loadDocuments, this.loadActiveBaseDocument, this.openDocument, this.compact = false, this.tile = false, super.key});
+  const DayDocumentLinks({required this.date, this.loadDocuments, this.loadActiveBaseDocument, this.loadJobCardDayCodes, this.openDocument, this.compact = false, this.tile = false, super.key});
   final DateTime date;
   final bool compact;
   final bool tile;
   final Future<List<Map<String, dynamic>>> Function(DateTime)? loadDocuments;
   final Future<String?> Function(DateTime)? loadActiveBaseDocument;
+  final Future<List<String>> Function(String, DateTime)? loadJobCardDayCodes;
   final Future<void> Function(Map<String, dynamic>)? openDocument;
   @override
   State<DayDocumentLinks> createState() => _DayDocumentLinksState();
@@ -25,7 +28,7 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
 
   Future<List<Map<String, dynamic>>> _load() async {
     if (widget.loadDocuments != null) {
-      final rows = await widget.loadDocuments!(widget.date);
+      final rows = await _filterJobCards(await widget.loadDocuments!(widget.date));
       if (widget.loadActiveBaseDocument == null) return rows;
       final active = await widget.loadActiveBaseDocument!(widget.date);
       return rows.where((row) => row['detected_type'] != 'base_roster' ||
@@ -49,7 +52,23 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
     }
     visible.sort((a, b) => (b['created_at']?.toString() ?? '')
         .compareTo(a['created_at']?.toString() ?? ''));
-    return visible;
+    return _filterJobCards(visible);
+  }
+
+  Future<List<Map<String, dynamic>>> _filterJobCards(
+    List<Map<String, dynamic>> rows,
+  ) async {
+    final date = widget.date;
+    final include = await Future.wait(rows.map((row) async {
+      if (row['detected_type'] != 'job_card') return true;
+      final id = row['id']?.toString();
+      if (id == null || id.isEmpty) return false;
+      final codes = await (widget.loadJobCardDayCodes?.call(id, date) ??
+          JobCardService().findDocumentDayCodesForDate(id, date));
+      return codes.any((code) =>
+          JobCard.applicableDaysForCode(code).contains(date.weekday));
+    }));
+    return [for (var i = 0; i < rows.length; i++) if (include[i]) rows[i]];
   }
 
   Future<void> _open(Map<String, dynamic> row) async {

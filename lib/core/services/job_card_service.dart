@@ -128,6 +128,30 @@ class JobCardService {
     );
   }
 
+  /// Day codes of cards in one document that cover the selected date.
+  /// The caller must also check weekday applicability.
+  Future<List<String>> findDocumentDayCodesForDate(
+    String documentId, DateTime dutyDate,
+  ) async {
+    final databaseDate = _databaseDate(dutyDate);
+    final codes = <String>{};
+    const pageSize = 500;
+    for (var offset = 0; ; offset += pageSize) {
+      final rows = await _supabase.from(_jobCardTable)
+          .select('day_code')
+          .eq('document_id', documentId)
+          .lte('valid_from', databaseDate)
+          .gte('valid_to', databaseDate)
+          .order('id')
+          .range(offset, offset + pageSize - 1);
+      for (final row in rows) {
+        codes.add(_stringValue(row['day_code']));
+      }
+      if (rows.length < pageSize) break;
+    }
+    return codes.toList();
+  }
+
   Future<List<JobCardChoice>> findValidJobCardsForDate({
     required DateTime dutyDate,
   }) async {

@@ -3,6 +3,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/features/upload/day_document_links.dart';
 
 void main() {
+  for (var day = 14; day <= 21; day++) {
+    testWidgets('day documents only show applicable job card packs for Dec $day', (tester) async {
+      final date = DateTime(2026, 12, day);
+      final expected = date.weekday == DateTime.saturday ? 'sat.pdf'
+          : date.weekday == DateTime.sunday ? 'sun.pdf' : 'sx.pdf';
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayDocumentLinks(
+        date: date, compact: true,
+        loadDocuments: (_) async => [
+          {'id': 'sx', 'detected_type': 'job_card', 'original_filename': 'sx.pdf'},
+          {'id': 'sat', 'detected_type': 'job_card', 'original_filename': 'sat.pdf'},
+          {'id': 'sun', 'detected_type': 'job_card', 'original_filename': 'sun.pdf'},
+          {'id': 'expired', 'detected_type': 'job_card', 'original_filename': 'expired.pdf'},
+          {'id': 'base', 'detected_type': 'base_roster', 'original_filename': 'base.pdf'},
+          {'id': 'sheet', 'detected_type': '7_day_amendment', 'original_filename': 'sheet.pdf'},
+        ],
+        loadActiveBaseDocument: (_) async => 'base',
+        loadJobCardDayCodes: (id, requestedDate) async {
+          expect(requestedDate, date);
+          return switch (id) {
+            'sx' => ['SX'], 'sat' => ['SO'], 'sun' => ['SUN'], _ => <String>[],
+          };
+        },
+      ))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Documents (3)'));
+      await tester.pumpAndSettle();
+      expect(find.text(expected), findsOneWidget);
+      for (final other in ['sx.pdf', 'sat.pdf', 'sun.pdf', 'expired.pdf']) {
+        if (other != expected) expect(find.text(other), findsNothing);
+      }
+      expect(find.text('Base Roster'), findsOneWidget);
+      expect(find.text('7-day sheet'), findsOneWidget);
+    });
+  }
+
   testWidgets('day popup opens a shared sheet in one tap without another confirmation', (tester) async {
     var opened = 0;
     DateTime? requested;

@@ -92,14 +92,16 @@ class JobCard {
   /// Friday = 5
   /// Saturday = 6
   /// Sunday = 7
-  Set<int> get applicableDays {
+  Set<int> get applicableDays => applicableDaysForCode(dayCode);
+
+  static Set<int> applicableDaysForCode(String dayCode) {
     final code = _normaliseDayCode(dayCode);
 
     if (code == 'SUN' || code == 'SU') {
       return const {DateTime.sunday};
     }
 
-    if (code == 'SO' || code == 'SAO') {
+    if (code == 'SO' || code == 'SAO' || code == 'SAT' || code == 'SA') {
       return const {DateTime.saturday};
     }
 
