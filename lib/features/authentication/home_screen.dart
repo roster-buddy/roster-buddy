@@ -20,6 +20,7 @@ import '../upload/document_opener.dart';
 import '../upload/job_card_viewer.dart';
 import '../../core/services/roster_update_service.dart';
 import '../roster/roster_job_summary.dart';
+import '../roster/book_off_reason.dart';
 import '../roster/roster_history_delete_button.dart';
 import '../roster/calendar_day_header.dart';
 import 'sign_out.dart';
@@ -4564,12 +4565,23 @@ class _DashboardPageState extends State<_DashboardPage> {
                   });
 
                   try {
+                    var remarks = remarksController.text;
+                    if (bookOff != originalDuty.bookOff) {
+                      FocusScope.of(sheetContext).unfocus();
+                      final explained = await BookOffReason.ask(sheetContext, remarks);
+                      if (!sheetContext.mounted) return;
+                      if (explained == null) {
+                        setSheetState(() => isSaving = false);
+                        return;
+                      }
+                      remarks = explained;
+                    }
                     await _manualDutyService.saveEditedDuty(
                       date: date,
                       turnNumber: turnController.text,
                       bookOn: bookOn,
                       bookOff: bookOff,
-                      remarks: remarksController.text,
+                      remarks: remarks,
                       originalDuty: originalDuty,
                     );
 
@@ -10444,12 +10456,23 @@ class _CalendarPageState extends State<_CalendarPage> {
                   });
 
                   try {
+                    var remarks = remarksController.text;
+                    if (bookOff != originalDuty.bookOff) {
+                      FocusScope.of(sheetContext).unfocus();
+                      final explained = await BookOffReason.ask(sheetContext, remarks);
+                      if (!sheetContext.mounted) return;
+                      if (explained == null) {
+                        setSheetState(() => isSaving = false);
+                        return;
+                      }
+                      remarks = explained;
+                    }
                     await _manualDutyService.saveEditedDuty(
                       date: date,
                       turnNumber: turnController.text,
                       bookOn: bookOn,
                       bookOff: bookOff,
-                      remarks: remarksController.text,
+                      remarks: remarks,
                       originalDuty: originalDuty,
                     );
 
@@ -11567,7 +11590,8 @@ class _PinnedDayPanel extends StatelessWidget {
 class DayShiftSummary extends StatefulWidget {
   const DayShiftSummary({super.key, required this.date, required this.duty,
     required this.annualLeave, required this.onChanged,
-    this.loadRosteredShift, this.openRosteredJobCard, this.jobCardButton});
+    this.loadRosteredShift, this.openRosteredJobCard, this.jobCardButton, this.saveTimes});
+  final Future<void> Function(String on, String off, String remarks)? saveTimes;
   final Widget? jobCardButton;
   final Future<Duty?> Function(DateTime)? loadRosteredShift;
   final Future<void> Function(Duty)? openRosteredJobCard;
@@ -11583,6 +11607,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
   late final TextEditingController _finish = TextEditingController(text: widget.duty?.bookOff ?? '');
   late String _savedStart = widget.duty?.bookOn ?? '';
   late String _savedFinish = widget.duty?.bookOff ?? '';
+  late String _savedRemarks = widget.duty?.remarks ?? '';
   final FocusNode _startFocus = FocusNode();
   final FocusNode _finishFocus = FocusNode();
   bool _editing = false, _saving = false;
@@ -11698,12 +11723,26 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
     setState(() { _saving = true; _error = null; });
     FocusScope.of(context).unfocus();
     try {
-      await ManualDutyService().saveEditedDuty(date: date,
-        turnNumber: duty!.turnNumber ?? '', bookOn: on, bookOff: off,
-        remarks: duty!.remarks ?? '', originalDuty: duty!);
+      var remarks = _savedRemarks;
+      if (off != _savedFinish) {
+        final explained = await BookOffReason.ask(context, remarks);
+        if (!mounted) return;
+        if (explained == null) {
+          setState(() => _saving = false);
+          return;
+        }
+        remarks = explained;
+      }
+      if (widget.saveTimes != null) {
+        await widget.saveTimes!(on, off, remarks);
+      } else {
+        await ManualDutyService().saveEditedDuty(date: date,
+          turnNumber: duty!.turnNumber ?? '', bookOn: on, bookOff: off,
+          remarks: remarks, originalDuty: duty!);
+      }
       if (!mounted) return;
       FocusScope.of(context).unfocus();
-      setState(() { _savedStart = on; _savedFinish = off; _start.text = on; _finish.text = off; _editing = false; _saving = false; });
+      setState(() { _savedStart = on; _savedFinish = off; _savedRemarks = remarks; _start.text = on; _finish.text = off; _editing = false; _saving = false; });
       widget.onChanged();
     } catch (_) {
       if (mounted) setState(() { _saving = false; _error = 'Could not save times. Please retry.'; });

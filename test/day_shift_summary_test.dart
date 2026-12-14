@@ -4,8 +4,52 @@ import 'package:roster_buddy/core/models/duty.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 import 'package:roster_buddy/core/models/roster_source.dart';
 import 'package:roster_buddy/features/authentication/home_screen.dart';
+import 'package:roster_buddy/features/roster/book_off_reason.dart';
 
 void main() {
+  test('book-off reasons round-trip without replacing existing duty remarks', () {
+    const prior = 'Route refresh\nExisting note';
+    final first = BookOffReason(previousRemarks: prior,
+      reasons: {'Delay', 'Overtime'}, notes: 'Late arrival\nSecond line');
+    final saved = BookOffReason.fromRemarks(first.remarks);
+    expect(saved.previousRemarks, prior);
+    expect(saved.reasons, {'Overtime', 'Delay'});
+    expect(saved.notes, 'Late arrival\nSecond line');
+    expect(saved.remarks, first.remarks);
+    expect(BookOffReason.fromRemarks(prior).remarks, prior);
+  });
+
+  testWidgets('changing finish allows multiple reasons and saves notes with the times', (tester) async {
+    final today = DateTime.now();
+    String? savedOn, savedOff, savedRemarks;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayShiftSummary(
+      date: today, annualLeave: false,
+      duty: Duty(date: today, source: RosterSource.fortyEightHour,
+        dutyType: DutyType.working, turnNumber: '205', bookOn: '05:04',
+        bookOff: '13:54', remarks: 'Amended Turn'),
+      onChanged: () {},
+      saveTimes: (on, off, remarks) async {
+        savedOn = on; savedOff = off; savedRemarks = remarks;
+      },
+    ))));
+    await tester.tap(find.text('Edit times'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).at(1), '1454');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reason for book-off change'), findsOneWidget);
+    expect(savedOff, isNull);
+    await tester.tap(find.text('Overtime'));
+    await tester.tap(find.text('Delay'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Notes (optional)'), 'Late running');
+    await tester.tap(find.text('Save times'));
+    await tester.pumpAndSettle();
+    expect(savedOn, '05:04');
+    expect(savedOff, '14:54');
+    expect(savedRemarks, 'Amended Turn\nBook-off reason: Overtime, Delay\nBook-off notes: Late running');
+  });
+
 
   test('Sunday availability distinguishes booked duties from rest days', () {
     final sunday = DateTime(2026, 12, 6);
