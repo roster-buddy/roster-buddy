@@ -3772,8 +3772,8 @@ class _DashboardPageState extends State<_DashboardPage> {
                   },
                 ),
                 DayActionGrid(children: [
-                  _DutyHistorySection(
-                    future: _loadDutyHistory(date, _dutyResolver.getDutiesForDate(date)),
+                  RosterHistorySection(
+                    loadHistory: () => _loadDutyHistory(date, _dutyResolver.getDutiesForDate(date)),
                     onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); },
                   ),
                   DayDocumentLinks(date: date, tile: true),
@@ -5276,9 +5276,9 @@ class _DutyPresentation {
   final String? detail;
 }
 
-typedef _RosterHistory = ({List<Duty> duties, Duty? current});
+typedef RosterHistory = ({List<Duty> duties, Duty? current});
 
-Future<_RosterHistory> _loadDutyHistory(
+Future<RosterHistory> _loadDutyHistory(
   DateTime date,
   Future<List<Duty>> resolved,
 ) async {
@@ -5287,112 +5287,179 @@ Future<_RosterHistory> _loadDutyHistory(
   return (duties: duties, current: active.firstOrNull);
 }
 
-class _DutyHistorySection extends StatefulWidget {
-  const _DutyHistorySection({required this.future, required this.onChanged});
+class RosterHistorySection extends StatefulWidget {
+  const RosterHistorySection({super.key, required this.loadHistory,
+    required this.onChanged, this.hideEntry});
 
   final VoidCallback onChanged;
-
-  final Future<_RosterHistory> future;
+  final Future<RosterHistory> Function() loadHistory;
+  final Future<void> Function(Duty)? hideEntry;
 
   @override
-  State<_DutyHistorySection> createState() => _DutyHistorySectionState();
+  State<RosterHistorySection> createState() => _DutyHistorySectionState();
 }
-class _DutyHistorySectionState extends State<_DutyHistorySection> {
-  Future<void> _showTurnHistory(BuildContext context, _RosterHistory history) async {
-    final (:duties, :current) = history;
-    bool isCurrent(Duty entry) => identical(entry, current) ||
-        (entry.historyKey != null && entry.historyKey == current?.historyKey);
-    final action = await showModalBottomSheet<({Duty duty, bool delete})>(
+class _DutyHistorySectionState extends State<RosterHistorySection> {
+  late Future<RosterHistory> _future = widget.loadHistory();
+  Future<void> _showTurnHistory(BuildContext context, RosterHistory history) async {
+    var visible = history;
+    var changed = false;
+    var currentChanged = false;
+    var busy = false;
+    var refreshFailed = false;
+    String? error;
+    final load = widget.loadHistory;
+    final hide = widget.hideEntry ?? (Duty entry) => DutyHistoryService().hideEntry(entry);
+
+    final action = await showModalBottomSheet<Duty>(
       context: context,
-      showDragHandle: true,
+      isDismissible: false,
+      enableDrag: false,
       isScrollControlled: true,
-      builder: (BuildContext sheetContext) {
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+      builder: (BuildContext sheetContext) => StatefulBuilder(
+        builder: (sheetContext, update) {
+          final (:duties, :current) = visible;
+          bool isCurrent(Duty entry) => identical(entry, current) ||
+              (entry.historyKey != null && entry.historyKey == current?.historyKey);
+
+          Future<void> reload() async {
+            try {
+              final fresh = await load();
+              if (!sheetContext.mounted) return;
+              update(() {
+                visible = fresh;
+                busy = false;
+                refreshFailed = false;
+                error = null;
+              });
+            } catch (_) {
+              if (!sheetContext.mounted) return;
+              update(() {
+                busy = false;
+                refreshFailed = true;
+                error = 'Could not refresh roster history. Please retry.';
+              });
+            }
+          }
+
+          Future<void> delete(Duty entry) async {
+            if (busy || refreshFailed) return;
+            final wasCurrent = isCurrent(entry);
+            update(() { busy = true; error = null; });
+            try {
+              await hide(entry);
+              changed = true;
+              currentChanged = currentChanged || wasCurrent;
+              if (!sheetContext.mounted) return;
+              // Remove the saved deletion immediately. If loading fails, do
+              // not allow actions against a stale view of the current duty.
+              update(() {
+                visible = (duties: duties.where((d) =>
+                  !identical(d, entry) && d.historyKey != entry.historyKey).toList(),
+                  current: wasCurrent ? null : current);
+              });
+              await reload();
+            } catch (_) {
+              if (!sheetContext.mounted) return;
+              update(() {
+                busy = false;
+                error = 'Could not delete the roster entry. Please try again.';
+              });
+            }
+          }
+
+          return PopScope(
+            canPop: !busy,
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.history, size: 22, color: Theme.of(sheetContext).colorScheme.primary),
-                    SizedBox(width: 8),
-                    Text(
-                      'Roster history',
-                      style: TextStyle(
-                        color: Theme.of(sheetContext).colorScheme.onSurface,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
+                    Row(children: [
+                      Icon(Icons.history, size: 22, color: Theme.of(sheetContext).colorScheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('Roster history',
+                        style: TextStyle(
+                          color: Theme.of(sheetContext).colorScheme.onSurface,
+                          fontSize: 22, fontWeight: FontWeight.w900))),
+                      IconButton(
+                        tooltip: 'Close roster history',
+                        onPressed: busy ? null : () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
                       ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text(
+                      duties.isEmpty
+                          ? 'No roster history available for this date.'
+                          : current == null
+                          ? 'No current entry. You can delete older entries here.'
+                          : 'Current entry first. Tap an older entry to revert, or use Delete to remove an entry from your roster.',
+                      style: TextStyle(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
                     ),
+                    if (busy) const LinearProgressIndicator(),
+                    if (error != null) ...[
+                      const SizedBox(height: 8),
+                      Text(error!, style: TextStyle(color: Theme.of(sheetContext).colorScheme.error)),
+                      if (refreshFailed) TextButton(
+                        onPressed: busy ? null : () {
+                          update(() { busy = true; error = null; });
+                          reload();
+                        },
+                        child: const Text('Retry roster history'),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    for (final entry in duties) ...[
+                      GestureDetector(
+                        onTap: busy || refreshFailed || current == null || isCurrent(entry) ? null : () async {
+                          final confirmed = await showRosterDecisionSheet<bool>(
+                            context: sheetContext,
+                            builder: (confirmContext) => RosterDecisionSheet(
+                              title: const Text('Revert to this entry?'),
+                              content: _DutyHistoryEntry(duty: entry, isCurrent: false),
+                              actions: [
+                                CupertinoDialogAction(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('Back')),
+                                CupertinoDialogAction(onPressed: () => Navigator.pop(confirmContext, true), child: const Text('Revert to this entry')),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true && sheetContext.mounted) {
+                            Navigator.pop(sheetContext, entry);
+                          }
+                        },
+                        child: _DutyHistoryEntry(
+                          duty: entry,
+                          isCurrent: isCurrent(entry),
+                          onDelete: busy || refreshFailed || entry.historyKey == null
+                              ? null : () => delete(entry),
+                        ),
+                      ),
+                      if (!identical(entry, duties.last)) const SizedBox(height: 8),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  duties.isEmpty
-                      ? 'No roster history available for this date.'
-                      : current == null
-                      ? 'No current entry. You can delete older entries here.'
-                      : 'Current entry first. Tap an older entry to revert, or use Delete to remove an entry from your roster.',
-                  style: TextStyle(color: Theme.of(sheetContext).colorScheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 16),
-                for (int index = 0; index < duties.length; index++) ...[
-                  GestureDetector(
-                    onTap: current == null || isCurrent(duties[index]) ? null : () async {
-                      final confirmed = await showRosterDecisionSheet<bool>(
-                        context: sheetContext,
-                        builder: (confirmContext) => RosterDecisionSheet(
-                          title: const Text('Revert to this entry?'),
-                          content: _DutyHistoryEntry(duty: duties[index], isCurrent: false),
-                          actions: [
-                            CupertinoDialogAction(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('Back')),
-                            CupertinoDialogAction(onPressed: () => Navigator.pop(confirmContext, true), child: const Text('Revert to this entry')),
-                          ],
-                        ),
-                      );
-                      if (confirmed == true && sheetContext.mounted) {
-                        Navigator.pop(sheetContext, (duty: duties[index], delete: false));
-                      }
-                    },
-                    child: _DutyHistoryEntry(
-                      duty: duties[index],
-                      isCurrent: isCurrent(duties[index]),
-                      onDelete: duties[index].historyKey == null
-                          ? null
-                          : () => Navigator.pop(
-                              sheetContext, (duty: duties[index], delete: true),
-                            ),
-                    ),
-                  ),
-                  if (index != duties.length - 1) const SizedBox(height: 8),
-                ],
-              ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
-    if (action == null || !context.mounted) return;
-    final selected = action.duty;
-    if (action.delete) {
-      try {
-        await DutyHistoryService().hideEntry(selected);
-        if (!context.mounted) return;
-        final notifyChanged = widget.onChanged;
-        // The day sheet was active when the delete was requested. Don’t close
-        // a different modal if one was opened while the save was in flight.
-        if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
-        notifyChanged();
-      } catch (_) {
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not delete the roster entry. Please try again.')),
-        );
+    if (!context.mounted) return;
+    if (changed) {
+      setState(() => _future = load());
+      // Refresh the underlying roster only after the user closes history.
+      // A changed current duty makes the old day summary obsolete.
+      if (action == null && currentChanged && ModalRoute.of(context)?.isCurrent == true &&
+          Navigator.of(context).canPop()) {
+        Navigator.pop(context);
       }
-      return;
+      widget.onChanged();
     }
+    if (action == null) return;
+    final selected = action;
+    final current = visible.current;
     if (current == null) return;
     try {
       // Leave is a separate record from the underlying roster history.
@@ -5429,8 +5496,8 @@ class _DutyHistorySectionState extends State<_DutyHistorySection> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<_RosterHistory>(
-    future: widget.future,
+  Widget build(BuildContext context) => FutureBuilder<RosterHistory>(
+    future: _future,
     builder: (context, snapshot) {
       final loading = snapshot.connectionState == ConnectionState.waiting;
       return DayActionTile(icon: Icons.history,
@@ -8228,8 +8295,8 @@ class _CalendarPageState extends State<_CalendarPage> {
                   onChanged: _loadMonth,
                 ),
                 DayActionGrid(children: [
-                  _DutyHistorySection(
-                    future: _loadDutyHistory(date, _dutyResolver.getDutiesForDate(date)),
+                  RosterHistorySection(
+                    loadHistory: () => _loadDutyHistory(date, _dutyResolver.getDutiesForDate(date)),
                     onChanged: () { widget.onRosterChanged(); _loadMonth(); },
                   ),
                   DayDocumentLinks(date: date, tile: true),
