@@ -429,10 +429,17 @@ class DailyAmendmentParser implements BaseParser {
     final name = named?.group(1)
         ?.replaceFirst(RegExp(r'^[:/\\|]+\s*'), '')
         .trim();
-    if (name != null &&
-        (!RegExp(r'[A-Za-z]{2,}').hasMatch(name) ||
-            RegExp(r'[0-9]{3,}|[/\\:]').hasMatch(name) ||
-            name.toLowerCase().contains('vacancy'))) {
+    // Some printed names begin with an alphanumeric identifier (e.g.
+    // 2155L Example). Validate the surname independently, but retain the
+    // printed name and use only the separately printed payroll for matching.
+    final nameForValidation = name?.replaceFirst(
+      RegExp(r'^[0-9]{4}[A-Za-z]\s+(?=[A-Za-z])'),
+      '',
+    );
+    if (nameForValidation != null &&
+        (!RegExp(r'[A-Za-z]{2,}').hasMatch(nameForValidation) ||
+            RegExp(r'[0-9]{3,}|[/\\:]').hasMatch(nameForValidation) ||
+            nameForValidation.toLowerCase().contains('vacancy'))) {
       return null;
     }
     final payroll = named?.group(2) ?? payrollOnly!.group(1)!;

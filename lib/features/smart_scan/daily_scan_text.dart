@@ -66,7 +66,7 @@ class DailyScanText {
   }
 
   static final _namedRow = RegExp(
-    r"^\s*[:/\\|]*\s*([A-Za-z][A-Za-z .’'-]+?)\s+(\d{4})\s+([A-Za-z]{2,5})\b",
+    r"^\s*[:/\\|]*\s*((?:[0-9]{4}[A-Za-z]\s+)?[A-Za-z][A-Za-z .’'-]+?)\s+(\d{4})\s+([A-Za-z]{2,5})\b",
   );
 
   static bool _samePrintedName(String original, String reread) {

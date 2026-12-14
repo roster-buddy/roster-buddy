@@ -5,6 +5,42 @@ import 'package:roster_buddy/core/models/roster_source.dart';
 import 'package:roster_buddy/core/parser/daily_amendment_parser.dart';
 
 void main() {
+  test('daily reports accept an alphanumeric printed name prefix', () async {
+    final parser = DailyAmendmentParser(
+      documentType: DocumentType.sevenDayAmendment,
+    );
+    final result = await parser.parse(pageText: const [
+      'Report for Monday 14/12/26\n'
+          '2155L Example 1234 WOD TW TW 07:00 15:45 8.45',
+      'Report for Tuesday 15/12/26\n'
+          '2155L Example 1234 WOD RK SP 05:16 14:08 8.52',
+      'Report for Wednesday 16/12/26\n'
+          '2155L Example 1234 WOD ALLOC 603 04:56 13:53 8.45',
+    ]);
+    expect(result.hasBlockingWarnings, isFalse);
+    expect(result.duties, hasLength(3));
+    for (final duty in result.duties) {
+      expect(duty.payrollNumber, '1234');
+      expect(duty.driverName, '2155L Example');
+    }
+    expect(result.duties.map((d) => d.turnNumber), ['TW', 'SP', '603']);
+    expect(result.duties.map((d) => d.bookOn), ['07:00', '05:16', '04:56']);
+    expect(result.duties.map((d) => d.bookOff), ['15:45', '14:08', '13:53']);
+    expect(result.duties.last.rosteredMinutes, 525);
+  });
+
+  test('unrecognised numeric name corruption still requires review', () async {
+    final parser = DailyAmendmentParser(
+      documentType: DocumentType.sevenDayAmendment,
+    );
+    final result = await parser.parse(pageText: const [
+      'Report for Monday 14/12/26\n'
+          'A 777 Example 1234 WOD ALLOC 603 04:56 13:53 8.45',
+    ]);
+    expect(result.duties, isEmpty);
+    expect(result.hasBlockingWarnings, isTrue);
+  });
+
   test('cropped report date overrides screenshot timestamp and numeric initial survives', () async {
     final parser = DailyAmendmentParser(documentType: DocumentType.sevenDayAmendment);
     final result = await parser.parse(pageText: const ['''
