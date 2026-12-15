@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/features/pay/timesheet_overtime_rows.dart';
+import 'package:roster_buddy/features/smart_scan/smart_scan_result.dart';
 
 void main() {
   test('reads explicit overtime and keeps both overnight clock times', () {
@@ -70,6 +71,35 @@ Friday 19/02/27 08:00 16:00 08.00
     expect(timesheetAttendanceRows(row), isEmpty);
     expect(timesheetPlannedRows(row).single,
         (date: '2026-12-01', on: '13:37', off: '23:11'));
+  });
+
+  test('right-column evidence recovers missing O but never middle rostered time', () {
+    SmartScanTextLine cell(String text, double x, double y, [double width = 24]) =>
+        SmartScanTextLine(text: text, left: x, top: y, right: x + width, bottom: y + 10);
+    final page = SmartScanResult(fullText: '', lines: [
+      cell('Hours', 200, 0), cell('Type', 260, 0),
+      cell('From', 300, 0), cell('To', 350, 0), cell('Hours', 400, 0),
+      cell('Wednesday 18/11/26 13:37 22:22 08.75', 0, 20, 150),
+      cell('13:37', 300, 20), cell('23:11', 350, 20), cell('09.57', 400, 20),
+      cell('Thursday 19/11/26 08:00 16:00 08.00', 0, 40, 150),
+      cell('08:00 17:00 09.00', 155, 40, 75),
+      cell('Friday 20/11/26 00:00 00:00 00.00', 0, 60, 150),
+      cell('RW', 260, 60), cell('13:16', 300, 60), cell('22:18', 350, 60),
+      cell('09.03', 400, 60),
+      cell('Saturday 21/11/26 08:00 16:00 08.00', 0, 80, 150),
+      cell('AL', 260, 80), cell('08:00', 300, 80),
+      cell('17:00', 350, 80), cell('09.00', 400, 80),
+    ]);
+    final rows = timesheetColumnAttendanceRows(page).toList();
+    expect(rows.length, 2);
+    expect(rows.first.type, 'O');
+    expect(timesheetExtraMinutes(rows.first), 49);
+    expect(rows.last.type, 'RW');
+    expect(timesheetDuration(rows.last.workedOn, rows.last.workedOff), 542);
+    final ambiguous = timesheetAttendanceRows(
+        'Wednesday 18/11/26 13:37 22:22 08.75 13:37 23:11 09.57');
+    expect(mergeTimesheetRows([...rows, ...ambiguous])
+        .firstWhere((row) => row.date == '2026-11-18').type, 'O');
   });
 
   test('Tuesday follows the date, including when the date is Tuesday', () {

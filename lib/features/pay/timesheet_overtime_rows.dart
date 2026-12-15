@@ -79,7 +79,7 @@ Iterable<TimesheetAttendanceRow> timesheetAttendanceRows(String text) sync* {
 
 /// Group OCR cells by their vertical centres, using the printed text height
 /// rather than a fixed pixel tolerance (screenshots have different scales).
-String timesheetGeometryText(SmartScanResult page) {
+List<List<SmartScanTextLine>> _timesheetGeometryRows(SmartScanResult page) {
   final cells = page.lines.where((line) => line.text.trim().isNotEmpty).toList();
   double centre(SmartScanTextLine line) => (line.top + line.bottom) / 2;
   cells.sort((a, b) => centre(a).compareTo(centre(b)));
@@ -96,10 +96,119 @@ String timesheetGeometryText(SmartScanResult page) {
     }
     rows.add([cell]);
   }
-  return rows.map((row) {
+  for (final row in rows) {
     row.sort((a, b) => a.left.compareTo(b.left));
-    return row.map((cell) => cell.text.trim()).join(' ');
-  }).join('\n');
+  }
+  return rows;
+}
+
+String timesheetGeometryText(SmartScanResult page) =>
+    _timesheetGeometryRows(page).map((row) =>
+        row.map((cell) => cell.text.trim()).join(' ')).join('\n');
+
+/// Recover additional attendance using the printed Type/From/To/Hours
+/// columns, not the middle "Actual Time if Different (Rostered)" columns.
+/// A missing isolated O can be recovered only with a proven right-column
+/// position, a matching start, a longer duration and consistent printed hours.
+Iterable<TimesheetAttendanceRow> timesheetColumnAttendanceRows(
+    SmartScanResult page) sync* {
+  double? boundary;
+  final rightPattern = RegExp(
+      r'^(?:(O|0|RW)\s+)?((?:[01]\d|2[0-3]):[0-5]\d)\s+'
+      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+(\d{1,2}[.,]\d{2})
+
+/// Prefer an explicitly recognised code over an inferred code with identical
+/// times; retain conflicting times as separate readings for manual review.
+List<TimesheetAttendanceRow> mergeTimesheetRows(
+    Iterable<TimesheetAttendanceRow> rows) {
+  final byTimes = <String, TimesheetAttendanceRow>{};
+  for (final row in rows) {
+    final key = '${row.date}|${row.plannedOn}|${row.plannedOff}|'
+        '${row.workedOn}|${row.workedOff}';
+    if (!byTimes.containsKey(key) || byTimes[key]!.type == 'O?') {
+      byTimes[key] = row;
+    }
+  }
+  return byTimes.values.toList()..sort((a, b) => b.date.compareTo(a.date));
+}
+
+/// Dates whose printed planned-time fields were read, including ordinary
+/// working days. Absence of an attendance row is not proof of missing pay.
+Set<String> timesheetReadDates(String text) {
+  final pattern = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s+'
+      r'\d{2}:[0-5]\d\s+\d{2}:[0-5]\d\s+\d{1,2}[.,]\d{2}');
+  final dates = <String>{};
+  for (final match in pattern.allMatches(text)) {
+    final year = match[3]!;
+    final value = '${year.length == 2 ? '20$year' : year}-${match[2]}-${match[1]}';
+    final date = DateTime.tryParse(value);
+    if (date != null && date.day == int.parse(match[1]!) &&
+        date.month == int.parse(match[2]!)) dates.add(value);
+  }
+  return dates;
+}
+
+Iterable<({String date, String on, String off})> timesheetPlannedRows(String text) sync* {
+  final pattern = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s+'
+      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\d{1,2}[.,]\d{2}');
+  for (final match in pattern.allMatches(text)) {
+    final year = match[3]!;
+    final date = '${year.length == 2 ? '20$year' : year}-${match[2]}-${match[1]}';
+    final parsed = DateTime.tryParse(date);
+    if (parsed == null || parsed.day != int.parse(match[1]!) ||
+        parsed.month != int.parse(match[2]!)) continue;
+    yield (date: date, on: match[4]!, off: match[5]!);
+  }
+}
+
+DateTime followingTuesday(DateTime date) {
+  final days = (DateTime.tuesday - date.weekday + 7) % 7;
+  return DateTime(date.year, date.month, date.day + (days == 0 ? 7 : days));
+}
+,
+      caseSensitive: false);
+  for (final cells in _timesheetGeometryRows(page)) {
+    final typeIndex = cells.indexWhere(
+        (cell) => cell.text.trim().toLowerCase() == 'type');
+    if (typeIndex >= 0) {
+      // Require the actual header sequence, not a guessed page percentage.
+      final after = cells.skip(typeIndex + 1)
+          .map((cell) => cell.text.trim().toLowerCase()).toList();
+      final before = cells.take(typeIndex).where(
+          (cell) => cell.text.trim().toLowerCase() == 'hours').toList();
+      boundary = before.isNotEmpty && after.length >= 3 &&
+              after[0] == 'from' && after[1] == 'to' && after[2] == 'hours'
+          ? (before.last.right + cells[typeIndex].left) / 2
+          : null;
+      continue;
+    }
+    final split = boundary;
+    if (split == null) continue;
+    // A text box straddling both groups cannot prove column membership.
+    if (cells.any((cell) => cell.left < split && cell.right > split)) continue;
+    final left = cells.where((cell) => cell.right <= split)
+        .map((cell) => cell.text.trim()).join(' ');
+    final right = cells.where((cell) => cell.left >= split)
+        .map((cell) => cell.text.trim()).join(' ');
+    final planned = timesheetPlannedRows(left).toList();
+    final m = rightPattern.firstMatch(right);
+    if (planned.length != 1 || m == null) continue;
+    final row = planned.single;
+    final code = m[1]?.toUpperCase();
+    final on = m[2]!, off = m[3]!;
+    final worked = timesheetDuration(on, off);
+    final booked = timesheetDuration(row.on, row.off);
+    final hours = double.tryParse(m[4]!.replaceAll(',', '.'));
+    if (hours == null || (hours * 60 - worked).abs() > 1) continue;
+    if (code == 'RW') {
+      if (booked != 0 || worked == 0) continue;
+    } else {
+      if (booked == 0 || worked <= booked) continue;
+      if (code == null && on != row.on) continue;
+    }
+    yield (date: row.date, plannedOn: row.on, plannedOff: row.off,
+        workedOn: on, workedOff: off, type: code == 'RW' ? 'RW' : 'O');
+  }
 }
 
 /// Prefer an explicitly recognised code over an inferred code with identical

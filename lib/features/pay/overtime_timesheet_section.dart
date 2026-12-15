@@ -671,6 +671,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   Future<void> _confirmPages(List<SmartScanResult> pages,
       List<_OvertimeEntry> pending) async {
       final rows = mergeTimesheetRows(<TimesheetAttendanceRow>{
+        for (final page in pages) ...timesheetColumnAttendanceRows(page),
         for (final page in pages) ...timesheetAttendanceRows(page.fullText),
         for (final page in pages)
           ...timesheetAttendanceRows(SmartScanPageTextReconstructor.reconstruct(page)),
