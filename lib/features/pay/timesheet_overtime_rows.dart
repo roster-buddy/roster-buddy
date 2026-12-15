@@ -115,57 +115,7 @@ Iterable<TimesheetAttendanceRow> timesheetColumnAttendanceRows(
   double? boundary;
   final rightPattern = RegExp(
       r'^(?:(O|0|RW)\s+)?((?:[01]\d|2[0-3]):[0-5]\d)\s+'
-      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+(\d{1,2}[.,]\d{2})
-
-/// Prefer an explicitly recognised code over an inferred code with identical
-/// times; retain conflicting times as separate readings for manual review.
-List<TimesheetAttendanceRow> mergeTimesheetRows(
-    Iterable<TimesheetAttendanceRow> rows) {
-  final byTimes = <String, TimesheetAttendanceRow>{};
-  for (final row in rows) {
-    final key = '${row.date}|${row.plannedOn}|${row.plannedOff}|'
-        '${row.workedOn}|${row.workedOff}';
-    if (!byTimes.containsKey(key) || byTimes[key]!.type == 'O?') {
-      byTimes[key] = row;
-    }
-  }
-  return byTimes.values.toList()..sort((a, b) => b.date.compareTo(a.date));
-}
-
-/// Dates whose printed planned-time fields were read, including ordinary
-/// working days. Absence of an attendance row is not proof of missing pay.
-Set<String> timesheetReadDates(String text) {
-  final pattern = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s+'
-      r'\d{2}:[0-5]\d\s+\d{2}:[0-5]\d\s+\d{1,2}[.,]\d{2}');
-  final dates = <String>{};
-  for (final match in pattern.allMatches(text)) {
-    final year = match[3]!;
-    final value = '${year.length == 2 ? '20$year' : year}-${match[2]}-${match[1]}';
-    final date = DateTime.tryParse(value);
-    if (date != null && date.day == int.parse(match[1]!) &&
-        date.month == int.parse(match[2]!)) dates.add(value);
-  }
-  return dates;
-}
-
-Iterable<({String date, String on, String off})> timesheetPlannedRows(String text) sync* {
-  final pattern = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s+'
-      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\d{1,2}[.,]\d{2}');
-  for (final match in pattern.allMatches(text)) {
-    final year = match[3]!;
-    final date = '${year.length == 2 ? '20$year' : year}-${match[2]}-${match[1]}';
-    final parsed = DateTime.tryParse(date);
-    if (parsed == null || parsed.day != int.parse(match[1]!) ||
-        parsed.month != int.parse(match[2]!)) continue;
-    yield (date: date, on: match[4]!, off: match[5]!);
-  }
-}
-
-DateTime followingTuesday(DateTime date) {
-  final days = (DateTime.tuesday - date.weekday + 7) % 7;
-  return DateTime(date.year, date.month, date.day + (days == 0 ? 7 : days));
-}
-,
+      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+(\d{1,2}[.,]\d{2})$',
       caseSensitive: false);
   for (final cells in _timesheetGeometryRows(page)) {
     final typeIndex = cells.indexWhere(
