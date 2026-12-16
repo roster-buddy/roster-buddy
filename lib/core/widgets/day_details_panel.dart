@@ -78,6 +78,133 @@ class DayDetailsPanel extends StatelessWidget {
   }
 }
 
+
+/// Calendar-day navigation uses local calendar dates, not 24-hour durations,
+/// so it also works across month, year and daylight-saving boundaries.
+class DayNavigationHeader extends StatelessWidget {
+  const DayNavigationHeader({
+    super.key,
+    required this.date,
+    required this.onPrevious,
+    required this.onNext,
+  });
+
+  final DateTime date;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return Row(children: [
+      IconButton(
+        tooltip: 'Previous day',
+        onPressed: onPrevious,
+        icon: const Icon(Icons.chevron_left),
+      ),
+      Expanded(child: Text(
+        '${weekdays[date.weekday - 1]} ${date.day} ${months[date.month - 1]} ${date.year}',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+        ),
+      )),
+      IconButton(
+        tooltip: 'Next day',
+        onPressed: onNext,
+        icon: const Icon(Icons.chevron_right),
+      ),
+    ]);
+  }
+}
+
+/// Changes the contents of a single open day sheet. Never render the previous
+/// day's duty or action callbacks while a new date is loading.
+class DayDetailsNavigator<T> extends StatefulWidget {
+  const DayDetailsNavigator({
+    super.key,
+    required this.initialDate,
+    required this.initialData,
+    required this.loadDay,
+    required this.builder,
+  });
+
+  final DateTime initialDate;
+  final T initialData;
+  final Future<T> Function(DateTime) loadDay;
+  final Widget Function(BuildContext, DateTime, T, VoidCallback, VoidCallback) builder;
+
+  @override
+  State<DayDetailsNavigator<T>> createState() => _DayDetailsNavigatorState<T>();
+}
+
+class _DayDetailsNavigatorState<T> extends State<DayDetailsNavigator<T>> {
+  late DateTime _date = widget.initialDate;
+  late T _data = widget.initialData;
+  bool _loading = false;
+  bool _failed = false;
+
+  void _move(int offset) {
+    _load(DateTime(_date.year, _date.month, _date.day + offset));
+  }
+
+  Future<void> _load(DateTime date) async {
+    if (_loading) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _date = date;
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final data = await widget.loadDay(date).timeout(const Duration(seconds: 30));
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading || _failed) {
+      return DayDetailsPanel(
+        summary: DayNavigationHeader(
+          date: _date,
+          onPrevious: _loading ? null : () => _move(-1),
+          onNext: _loading ? null : () => _move(1),
+        ),
+        body: [
+          const SizedBox(height: 24),
+          if (_loading)
+            const Center(child: CircularProgressIndicator())
+          else ...[
+            const Text('Could not load this day. Please try again.', textAlign: TextAlign.center),
+            TextButton(onPressed: () => _load(_date), child: const Text('Retry')),
+          ],
+        ],
+        actions: const [],
+      );
+    }
+    // Recreate the day-specific state (edit controllers, job-card future,
+    // notes, document links and history) whenever the date changes.
+    return KeyedSubtree(
+      key: ValueKey(_date),
+      child: widget.builder(context, _date, _data, () => _move(-1), () => _move(1)),
+    );
+  }
+}
+
 class DayActionTile extends StatelessWidget {
   const DayActionTile({super.key, required this.icon, required this.label,
     this.onTap, this.destructive = false, this.positive = false});

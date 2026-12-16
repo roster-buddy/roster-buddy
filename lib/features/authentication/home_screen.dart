@@ -2848,6 +2848,12 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
   }
 }
 
+typedef _DashboardDayData = ({
+  Duty? duty,
+  AnnualLeaveRequest? leaveRequest,
+  bool pendingRdw,
+});
+
 class _DashboardPage extends StatefulWidget {
   const _DashboardPage({
     required this.onUpload,
@@ -3105,7 +3111,7 @@ class _DashboardPageState extends State<_DashboardPage> {
         decoration: BoxDecoration(
           border: Border(left: BorderSide(color: accent, width: 6)),
         ),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -3135,7 +3141,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                       color: accent.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     child: Text(status, style: TextStyle(
                       color: accent, fontWeight: FontWeight.w800,
                     )),
@@ -3144,7 +3150,7 @@ class _DashboardPageState extends State<_DashboardPage> {
               ),
             ),
             if (result != null) ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -3167,7 +3173,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
             Text(message, style: TextStyle(color: colours.onSurfaceVariant)),
             if (result != null)
               for (final warning in result.warnings) ...[
@@ -3228,45 +3234,55 @@ class _DashboardPageState extends State<_DashboardPage> {
     final user = Supabase.instance.client.auth.currentUser;
     return RefreshIndicator(
       onRefresh: _loadDashboardDuties,
-      child: Center(
+      child: Align(
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(20),
-            children: [
-              Text(
-                _greeting(user?.userMetadata),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurface,
-                  fontSize: 26,
-                  fontWeight: FontWeight.w800,
+          // A normal-sized phone should show the whole dashboard. Only
+          // overflow (small screens, large text, extra warnings) may scroll.
+          child: SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Expanded(child: Text(
+                    _greeting(user?.userMetadata),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontSize: 23,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  )),
+                  IconButton(
+                    tooltip: 'Refresh roster and pay',
+                    onPressed: _isLoading ? null : _loadDashboardDuties,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ]),
+                const SizedBox(height: 6),
+                const SectionTitle(icon: Icons.today_outlined, title: 'Today'),
+                const SizedBox(height: 4),
+                _buildTodayCard(),
+                const SizedBox(height: 10),
+                const SectionTitle(
+                  icon: Icons.calendar_view_week_outlined,
+                  title: 'Next 7 days',
                 ),
-              ),
-              const SizedBox(height: 22),
-
-              const SectionTitle(icon: Icons.today_outlined, title: 'Today'),
-              const SizedBox(height: 10),
-              _buildTodayCard(),
-
-              const SizedBox(height: 22),
-              const SectionTitle(
-                icon: Icons.calendar_view_week_outlined,
-                title: 'Next 7 days',
-              ),
-              const SizedBox(height: 10),
-              _buildNextSevenDaysCard(),
-
-              const SizedBox(height: 22),
-              _buildHidden18StatusCard(),
-              if (user != null) ...[
-                const SizedBox(height: 14),
-                HomePayCard(
-                  userId: user.id,
-                  refreshVersion: _dashboardLoadGeneration,
-                ),
+                const SizedBox(height: 4),
+                _buildNextSevenDaysCard(),
+                const SizedBox(height: 10),
+                _buildHidden18StatusCard(),
+                if (user != null) ...[
+                  const SizedBox(height: 8),
+                  HomePayCard(
+                    userId: user.id,
+                    refreshVersion: _dashboardLoadGeneration,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -3293,9 +3309,9 @@ class _DashboardPageState extends State<_DashboardPage> {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.all(8),
+        child: IntrinsicHeight(child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (int index = 0; index < dates.length; index++) ...[
               Expanded(
@@ -3309,7 +3325,7 @@ class _DashboardPageState extends State<_DashboardPage> {
               if (index < dates.length - 1) const SizedBox(width: 5),
             ],
           ],
-        ),
+        )),
       ),
     );
   }
@@ -3366,7 +3382,7 @@ class _DashboardPageState extends State<_DashboardPage> {
             ),
           ),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisAlignment: MainAxisAlignment.start,
             children: [
               Text(
                 _dashboardWeekdayLabel(date),
@@ -3422,6 +3438,7 @@ class _DashboardPageState extends State<_DashboardPage> {
               ],
 
               ],
+              const Spacer(),
               if (duty != null || isGrantedAnnualLeave || hasPersonalNote) ...[
                 const SizedBox(height: 4),
                 Wrap(
@@ -3626,12 +3643,12 @@ class _DashboardPageState extends State<_DashboardPage> {
       onTap: () => _showDashboardDayDetails(date: duty.date, duty: _todayDuty),
       onLongPress: () => _showDashboardDayActions(date: duty.date, duty: _todayDuty),
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             Container(
-              width: 58,
-              height: 58,
+              width: 46,
+              height: 46,
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.13),
                 borderRadius: BorderRadius.circular(16),
@@ -3639,10 +3656,10 @@ class _DashboardPageState extends State<_DashboardPage> {
               child: Icon(
                 presentation.icon,
                 color: accent,
-                size: 30,
+                size: 26,
               ),
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -3651,7 +3668,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                     _todayDate(duty.date),
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onSurface,
-                      fontSize: 19,
+                      fontSize: 18,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -3671,7 +3688,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                             presentation.detail!,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: presentation.colour,
+                              color: dark ? accent : presentation.colour,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -3685,7 +3702,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                     _RosterSourceBadge(source: duty.source),
                   ],
                   if (duty.dutyType == DutyType.restDay) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
                     FilledButton.icon(
                       onPressed: () {
                         _showDashboardAllocateShiftDialog(
@@ -3730,25 +3747,48 @@ class _DashboardPageState extends State<_DashboardPage> {
     }
   }
 
+  Future<_DashboardDayData> _loadDashboardDayForNavigation(DateTime date) async {
+    final key = _dashboardDateKey(date);
+    final results = await Future.wait<Object>([
+      _dutyResolver.getResolvedDutiesForRange(date, date),
+      _annualLeaveService.getRequestsForRange(date, date),
+      ShiftSwapService().getRequests(),
+    ], eagerError: true).timeout(const Duration(seconds: 25));
+    return (
+      duty: (results[0] as Map<String, Duty>)[key],
+      leaveRequest: (results[1] as Map<String, AnnualLeaveRequest>)[key],
+      pendingRdw: (results[2] as List<ShiftSwap>).any((request) =>
+        request.status == ShiftSwapStatus.pending &&
+        _isRdwRequest(request) &&
+        _dashboardDateKey(request.originalDate) == key),
+    );
+  }
+
   Future<void> _showDashboardDayDetails({
     required DateTime date,
     required Duty? duty,
     AnnualLeaveRequest? leaveRequest,
   }) async {
-    leaveRequest ??= _thisWeekLeaveRequests[_dashboardDateKey(date)];
-
-    final bool isGrantedAnnualLeave =
-        leaveRequest?.status == AnnualLeaveRequestStatus.granted;
-
-
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: false,
       enableDrag: false,
       isScrollControlled: true,
-      builder: (BuildContext sheetContext) {
+      builder: (BuildContext sheetContext) => DayDetailsNavigator<_DashboardDayData>(
+        initialDate: date,
+        initialData: (
+          duty: duty,
+          leaveRequest: leaveRequest ?? _thisWeekLeaveRequests[_dashboardDateKey(date)],
+          pendingRdw: _dashboardPendingRdwDates.contains(_dashboardDateKey(date)),
+        ),
+        loadDay: _loadDashboardDayForNavigation,
+        builder: (context, date, data, previous, next) {
+          final duty = data.duty;
+          final leaveRequest = data.leaveRequest;
+          final isGrantedAnnualLeave = leaveRequest?.status == AnnualLeaveRequestStatus.granted;
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
+            onPreviousDay: previous, onNextDay: next,
             jobCardButton: duty != null && duty.dutyType.countsAsWorking &&
                 (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)
               ? _inlineJobCard(_findDashboardJobCard(duty), _jobCardService) : null,
@@ -3791,9 +3831,9 @@ class _DashboardPageState extends State<_DashboardPage> {
                 ]),
                 if (duty != null && duty.dutyType == DutyType.restDay && !isGrantedAnnualLeave)
                   RestDayActionTiles(
-                    pending: _dashboardPendingRdwDates.contains(_dashboardDateKey(date)),
+                    pending: data.pendingRdw,
                     onRequest: () {
-                      final pending = _dashboardPendingRdwDates.contains(_dashboardDateKey(date));
+                      final pending = data.pendingRdw;
                       Navigator.of(sheetContext).pop();
                       widget.onCalendarAction(date, pending ? _CalendarDayAction.removeRestDayWork
                           : _CalendarDayAction.requestRestDayWork);
@@ -3842,7 +3882,7 @@ class _DashboardPageState extends State<_DashboardPage> {
 
                             await _manageDashboardAnnualLeaveRequest(
                               date: date,
-                              request: leaveRequest!,
+                              request: leaveRequest,
                             );
                           },
                         );
@@ -3870,7 +3910,7 @@ class _DashboardPageState extends State<_DashboardPage> {
 
                             await _cancelDashboardGrantedAnnualLeave(
                               date: date,
-                              request: leaveRequest!,
+                              request: leaveRequest,
                             );
                           },
                         );
@@ -3907,7 +3947,8 @@ class _DashboardPageState extends State<_DashboardPage> {
                 )),
           ],
         );
-      },
+        },
+      ),
     );
   }
 
@@ -8258,25 +8299,70 @@ class _CalendarPageState extends State<_CalendarPage> {
     }
   }
 
+  Future<Duty?> _loadCalendarDayForNavigation(DateTime date) async {
+    final month = DateTime(date.year, date.month);
+    if (_dateKey(month) != _loadedMonthKey ||
+        _dateKey(month) != _dateKey(_displayedMonth) || _loadError != null) {
+      if (!mounted) throw StateError('Calendar is closed');
+      setState(() => _displayedMonth = month);
+      await _loadMonth();
+      if (!mounted || _loadError != null || _loadedMonthKey != _dateKey(month)) {
+        throw StateError('Could not load calendar month');
+      }
+      return _dutiesByDate[_dateKey(date)];
+    }
+
+    final results = await Future.wait<Object>([
+      _dutyResolver.getResolvedDutiesForRange(date, date),
+      _annualLeaveService.getRequestsForRange(date, date),
+      _shiftSwapService.getRequests(),
+    ], eagerError: true).timeout(const Duration(seconds: 25));
+    if (!mounted) throw StateError('Calendar is closed');
+    final key = _dateKey(date);
+    final duty = (results[0] as Map<String, Duty>)[key];
+    final leave = (results[1] as Map<String, AnnualLeaveRequest>)[key];
+    final moves = results[2] as List<ShiftSwap>;
+    setState(() {
+      _dutiesByDate = Map<String, Duty>.of(_dutiesByDate);
+      _leaveRequestsByDate = Map<String, AnnualLeaveRequest>.of(_leaveRequestsByDate);
+      if (duty == null) {
+        _dutiesByDate.remove(key);
+      } else {
+        _dutiesByDate[key] = duty;
+      }
+      if (leave == null) {
+        _leaveRequestsByDate.remove(key);
+      } else {
+        _leaveRequestsByDate[key] = leave;
+      }
+      _restDayMoves = moves.where((move) => move.status == ShiftSwapStatus.pending &&
+        move.notes?.startsWith('TYPE=Rest day move') == true).toList();
+      _pendingRdwDates = moves.where((request) =>
+        request.status == ShiftSwapStatus.pending && _isRdwRequest(request))
+        .map((request) => _dateKey(request.originalDate)).toSet();
+    });
+    return duty;
+  }
+
   void _showDayDetails({required DateTime date, required Duty? duty}) {
-    final AnnualLeaveRequest? leaveRequest =
-        _leaveRequestsByDate[_dateKey(date)];
-
-    final bool isGrantedAnnualLeave =
-        leaveRequest?.status == AnnualLeaveRequestStatus.granted;
-
-    final pendingMove = _restDayMoves.where((move) => restDayMovePairs(move.notes!).any(
-      (pair) => pair['allocated'] != true && (pair['rest'] == _dateKey(date) || pair['work'] == _dateKey(date)),
-    )).firstOrNull;
-
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: false,
       enableDrag: false,
       isScrollControlled: true,
-      builder: (BuildContext sheetContext) {
+      builder: (BuildContext sheetContext) => DayDetailsNavigator<Duty?>(
+        initialDate: date,
+        initialData: duty,
+        loadDay: _loadCalendarDayForNavigation,
+        builder: (context, date, duty, previous, next) {
+          final leaveRequest = _leaveRequestsByDate[_dateKey(date)];
+          final isGrantedAnnualLeave = leaveRequest?.status == AnnualLeaveRequestStatus.granted;
+          final pendingMove = _restDayMoves.where((move) => restDayMovePairs(move.notes!).any(
+            (pair) => pair['allocated'] != true && (pair['rest'] == _dateKey(date) || pair['work'] == _dateKey(date)),
+          )).firstOrNull;
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
+            onPreviousDay: previous, onNextDay: next,
             jobCardButton: duty != null && duty.dutyType == DutyType.working && !isGrantedAnnualLeave
               ? _inlineJobCard(_findCalendarJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadMonth(); }),
@@ -8527,7 +8613,8 @@ class _CalendarPageState extends State<_CalendarPage> {
                 ],
           ],
         );
-      },
+        },
+      ),
     );
   }
 
@@ -11658,7 +11745,10 @@ class _PinnedDayPanel extends StatelessWidget {
 class DayShiftSummary extends StatefulWidget {
   const DayShiftSummary({super.key, required this.date, required this.duty,
     required this.annualLeave, required this.onChanged,
-    this.loadRosteredShift, this.openRosteredJobCard, this.jobCardButton, this.saveTimes});
+    this.loadRosteredShift, this.openRosteredJobCard, this.jobCardButton, this.saveTimes,
+    this.onPreviousDay, this.onNextDay});
+  final VoidCallback? onPreviousDay;
+  final VoidCallback? onNextDay;
   final Future<void> Function(String on, String off, String remarks)? saveTimes;
   final Widget? jobCardButton;
   final Future<Duty?> Function(DateTime)? loadRosteredShift;
@@ -11901,9 +11991,14 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
         style: TextStyle(color: shiftText, fontSize: 12)),
     ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (!_editing) Text('${weekdays[date.weekday-1]} ${date.day} ${months[date.month-1]} ${date.year}',
-        style: TextStyle(color: navy, fontSize: 20, fontWeight: FontWeight.w900)),
-      if (!_editing) const SizedBox(height: 8),
+      if (!_editing) ...[
+        if (widget.onPreviousDay != null || widget.onNextDay != null)
+          DayNavigationHeader(date: date, onPrevious: widget.onPreviousDay, onNext: widget.onNextDay)
+        else
+          Text('${weekdays[date.weekday-1]} ${date.day} ${months[date.month-1]} ${date.year}',
+            style: TextStyle(color: navy, fontSize: 20, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 4),
+      ],
       if (!timed) ...[
         Container(
           key: const ValueKey('day-status-card'),

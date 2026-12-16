@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/core/widgets/day_details_panel.dart';
@@ -124,6 +126,90 @@ void main() {
     await tester.tap(tiles.at(2));
     expect(requested, 1);
     expect(tester.takeException(), isNull);
+  });
+
+
+  testWidgets('day arrows navigate in the same sheet and reset date-specific content',
+      (tester) async {
+    final requested = <DateTime>[];
+    final pending = <Completer<String>>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: Builder(builder: (context) => TextButton(
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (_) => DayDetailsNavigator<String>(
+            initialDate: DateTime(2026, 12, 31),
+            initialData: 'Turn 213',
+            loadDay: (date) {
+              requested.add(date);
+              final result = Completer<String>();
+              pending.add(result);
+              return result.future;
+            },
+            builder: (_, date, data, previous, next) => DayDetailsPanel(
+              summary: DayNavigationHeader(date: date, onPrevious: previous, onNext: next),
+              body: [Text(data), const TextField()],
+              actions: [Text('Actions for ${date.day}')],
+            ),
+          ),
+        ),
+        child: const Text('Open day'),
+      )),
+    )));
+    await tester.tap(find.text('Open day'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thursday 31 December 2026'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'old note');
+    await tester.tap(find.byTooltip('Next day'));
+    await tester.pump();
+    expect(requested.single, DateTime(2027, 1, 1));
+    expect(find.text('Turn 213'), findsNothing);
+    expect(find.text('Actions for 31'), findsNothing);
+    expect(find.text('Friday 1 January 2027'), findsOneWidget);
+    pending.single.complete('Rest day');
+    await tester.pumpAndSettle();
+    expect(find.text('Rest day'), findsOneWidget);
+    expect(find.text('old note'), findsNothing);
+    expect(find.text('Actions for 1'), findsOneWidget);
+    expect(find.byTooltip('Close day details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous day'));
+    await tester.pump();
+    expect(requested.last, DateTime(2026, 12, 31));
+    pending.last.complete('Turn 214');
+    await tester.pumpAndSettle();
+    expect(find.text('Turn 214'), findsOneWidget);
+    expect(find.text('Rest day'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed day navigation can retry without showing the wrong duty',
+      (tester) async {
+    var attempts = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: DayDetailsNavigator<String>(
+        initialDate: DateTime(2026, 12, 16),
+        initialData: 'Old duty',
+        loadDay: (_) async {
+          if (++attempts == 1) throw StateError('Offline');
+          return 'New duty';
+        },
+        builder: (_, date, data, previous, next) => DayDetailsPanel(
+          summary: DayNavigationHeader(date: date, onPrevious: previous, onNext: next),
+          body: [Text(data)],
+          actions: const [],
+        ),
+      ),
+    )));
+    await tester.tap(find.byTooltip('Next day'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load this day. Please try again.'), findsOneWidget);
+    expect(find.text('Old duty'), findsNothing);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.text('New duty'), findsOneWidget);
+    expect(find.text('Thursday 17 December 2026'), findsOneWidget);
   });
 
 }
