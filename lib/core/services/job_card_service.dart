@@ -48,6 +48,17 @@ class JobCardService {
     }
 
     final String databaseDate = _databaseDate(dutyDate);
+    final turns = <String>[normalisedTurn];
+    final number = int.tryParse(normalisedTurn);
+    // Wolverhampton's Sunday base roster uses 101–110, while the
+    // corresponding LTP cards use WO1–WO10. Only consider this alias on
+    // Sundays, and require both roster times to agree before using it.
+    if (dutyDate.weekday == DateTime.sunday &&
+        number != null && number >= 101 && number <= 110 &&
+        bookOn != null && bookOn.isNotEmpty &&
+        bookOff != null && bookOff.isNotEmpty) {
+      turns.add((number - 100).toString());
+    }
 
     final List<dynamic> rows = await _supabase
         .from(_jobCardTable)
@@ -56,7 +67,7 @@ class JobCardService {
           'plan_type, valid_from, valid_to, book_on, book_off, '
           'rostered_minutes, page_number, raw_text, instructions',
         )
-        .eq('turn_number', normalisedTurn)
+        .inFilter('turn_number', turns)
         .lte('valid_from', databaseDate)
         .gte('valid_to', databaseDate);
 
@@ -69,7 +80,7 @@ class JobCardService {
         .map(_candidateFromRow)
         .where((candidate) {
           final card = candidate.card;
-          return card.isValidOn(dutyDate) &&
+          return turns.contains(card.turnNumber) && card.isValidOn(dutyDate) &&
               (!amendedTurn ||
                   card.planType == JobCardPlanType.stp ||
                   card.planType == JobCardPlanType.vstp) &&
@@ -83,6 +94,11 @@ class JobCardService {
     }
 
     candidates.sort((first, second) {
+      // If the full printed turn exists and matches, prefer that card.
+      final exactComparison = (second.card.turnNumber == normalisedTurn ? 1 : 0)
+          .compareTo(first.card.turnNumber == normalisedTurn ? 1 : 0);
+      if (exactComparison != 0) return exactComparison;
+
       final int planComparison = second.card.planPriority.compareTo(
         first.card.planPriority,
       );

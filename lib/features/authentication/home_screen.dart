@@ -11758,12 +11758,16 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
 
   bool _savingAvailability = false;
   bool _openingRosteredJobCard = false;
+  String? _rosteredJobCardMessage;
 
   Future<void> _viewRosteredJobCard(Duty shift) async {
     if (_openingRosteredJobCard) return;
     final turn = shift.turnNumber?.trim() ?? '';
     if (turn.isEmpty) return;
-    setState(() => _openingRosteredJobCard = true);
+    setState(() {
+      _openingRosteredJobCard = true;
+      _rosteredJobCardMessage = null;
+    });
     try {
       if (widget.openRosteredJobCard != null) {
         await widget.openRosteredJobCard!(shift);
@@ -11773,18 +11777,17 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       final match = await service.findMatchingJobCard(
         turnNumber: turn, dutyDate: date, bookOn: shift.bookOn,
         bookOff: shift.bookOff, amendedTurn: shift.isAmendedTurn,
-      );
+      ).timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (match == null) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('No matching Job Card is available for this rostered shift.')));
+        setState(() => _rosteredJobCardMessage = 'No job card matches this turn, date and booked times.');
         return;
       }
+      if (ModalRoute.of(context)?.isCurrent != true) return;
       await openJobCardViewer(context, service, match);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Could not open this Job Card. Please retry.')));
+        setState(() => _rosteredJobCardMessage = 'Could not open this Job Card. Please retry.');
       }
     } finally {
       if (mounted) setState(() => _openingRosteredJobCard = false);
@@ -12032,6 +12035,12 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
                       ? null : () => _viewRosteredJobCard(shift),
                   icon: const Icon(Icons.description_outlined),
                   label: Text(_openingRosteredJobCard ? 'Opening Job Card…' : 'View Job Card'),
+                ),
+              if (_rosteredJobCardMessage != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(_rosteredJobCardMessage!, textAlign: TextAlign.center,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
                 ),
             ]);
           },
