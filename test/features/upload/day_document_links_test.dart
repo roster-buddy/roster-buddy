@@ -1,8 +1,41 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/features/upload/day_document_links.dart';
 
 void main() {
+  testWidgets('day document tile is lazy and can be closed while searching', (tester) async {
+    final pending = Completer<List<Map<String, dynamic>>>();
+    var loads = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayDocumentLinks(
+      date: DateTime(2026, 12, 3), tile: true,
+      loadDocuments: (_) {
+        loads++;
+        return pending.future;
+      },
+    ))));
+    await tester.pump();
+    expect(loads, 0);
+    await tester.tap(find.text('Documents'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(loads, 1);
+    expect(find.byTooltip('Close documents'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close documents'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byTooltip('Close documents'), findsNothing);
+    pending.complete([{'id': 'sheet', 'detected_type': '7_day_amendment',
+      'original_filename': 'sheet.pdf'}]);
+    await tester.pumpAndSettle();
+    expect(find.text('Documents\n(1)'), findsOneWidget);
+    await tester.tap(find.text('Documents\n(1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('sheet.pdf'), findsOneWidget);
+    expect(loads, 1);
+  });
+
   for (var day = 14; day <= 21; day++) {
     testWidgets('day documents only show applicable job card packs for Dec $day', (tester) async {
       final date = DateTime(2026, 12, day);

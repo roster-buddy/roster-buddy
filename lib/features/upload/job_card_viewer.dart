@@ -18,6 +18,87 @@ Future<void> openJobCardViewer(
   );
 }
 
+
+/// Resolve the job card on demand instead of tying the day sheet's opening
+/// or rebuilds to a network request. Only this button is busy while searching.
+class DayJobCardButton extends StatefulWidget {
+  const DayJobCardButton({
+    super.key,
+    required this.loadMatch,
+    required this.openMatch,
+  });
+
+  final Future<JobCardMatch?> Function() loadMatch;
+  final Future<void> Function(BuildContext, JobCardMatch) openMatch;
+
+  @override
+  State<DayJobCardButton> createState() => _DayJobCardButtonState();
+}
+
+class _DayJobCardButtonState extends State<DayJobCardButton> {
+  JobCardMatch? _match;
+  bool _checking = false;
+  bool _notFound = false;
+  bool _failed = false;
+
+  Future<void> _open() async {
+    if (_checking) return;
+    if (_match == null) {
+      setState(() {
+        _checking = true;
+        _notFound = false;
+        _failed = false;
+      });
+      try {
+        final match = await widget.loadMatch().timeout(const Duration(seconds: 12));
+        if (!mounted) return;
+        setState(() {
+          _match = match;
+          _notFound = match == null;
+          _checking = false;
+        });
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _checking = false;
+          _failed = true;
+        });
+        return;
+      }
+    }
+
+    // The driver may have opened history, an action, or moved to another day
+    // during the lookup. Never put a late viewer on top of that screen.
+    final match = _match;
+    if (!mounted || match == null || ModalRoute.of(context)?.isCurrent != true) return;
+    await widget.openMatch(context, match);
+  }
+
+  String get _label {
+    if (_checking) return 'Checking Job Card…';
+    if (_failed) return 'Retry Job Card';
+    if (_notFound) return 'Job Card not available';
+    final plan = _match?.jobCard.planType.name;
+    return plan == null || plan == 'unknown'
+        ? 'Open Job Card'
+        : 'Open ${plan.toUpperCase()} Job Card';
+  }
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    style: FilledButton.styleFrom(
+      backgroundColor: const Color(0xFF1769AA), foregroundColor: Colors.white,
+      disabledBackgroundColor: const Color(0xFF334B62),
+      disabledForegroundColor: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      minimumSize: const Size(0, 44),
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+    ),
+    onPressed: _checking ? null : _open,
+    child: Text(_label, textAlign: TextAlign.center),
+  );
+}
+
 class _JobCardViewer extends StatefulWidget {
   const _JobCardViewer({required this.service, required this.match});
 

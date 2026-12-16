@@ -345,32 +345,10 @@ Future<bool> _openAnnualLeaveRequestCancellationEmail({
   );
 }
 
-String _openJobCardLabel(JobCardMatch match) {
-  final plan = match.jobCard.planType.name;
-  return plan == 'unknown'
-      ? 'Open Job Card'
-      : 'Open ${plan.toUpperCase()} Job Card';
-}
-
-Widget _inlineJobCard(Future<JobCardMatch?> future, JobCardService service) =>
-    FutureBuilder<JobCardMatch?>(
-      future: future,
-      builder: (context, snapshot) {
-        final match = snapshot.data;
-        return FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF1769AA), foregroundColor: Colors.white,
-            disabledBackgroundColor: const Color(0xFF334B62),
-            disabledForegroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            minimumSize: const Size(0, 44),
-            textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-          onPressed: match == null ? null : () => openJobCardViewer(context, service, match),
-          child: Text(snapshot.connectionState == ConnectionState.waiting
-              ? 'Checking Job Card…' : match == null ? 'Job Card not available' : _openJobCardLabel(match),
-            textAlign: TextAlign.center),
-        );
-      },
+Widget _inlineJobCard(Future<JobCardMatch?> Function() load, JobCardService service) =>
+    DayJobCardButton(
+      loadMatch: load,
+      openMatch: (context, match) => openJobCardViewer(context, service, match),
     );
 
 class HomeScreen extends StatefulWidget {
@@ -3734,17 +3712,13 @@ class _DashboardPageState extends State<_DashboardPage> {
       return null;
     }
 
-    try {
-      return await _jobCardService.findMatchingJobCard(
-        turnNumber: turnNumber,
-        dutyDate: duty.date,
-        bookOn: duty.bookOn,
-        bookOff: duty.bookOff,
-        amendedTurn: duty.isAmendedTurn,
-      );
-    } catch (_) {
-      return null;
-    }
+    return _jobCardService.findMatchingJobCard(
+      turnNumber: turnNumber,
+      dutyDate: duty.date,
+      bookOn: duty.bookOn,
+      bookOff: duty.bookOff,
+      amendedTurn: duty.isAmendedTurn,
+    );
   }
 
   Future<_DashboardDayData> _loadDashboardDayForNavigation(DateTime date) async {
@@ -3792,7 +3766,7 @@ class _DashboardPageState extends State<_DashboardPage> {
             onNavigationEnabledChanged: setNavigationEnabled,
             jobCardButton: duty != null && duty.dutyType.countsAsWorking &&
                 (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)
-              ? _inlineJobCard(_findDashboardJobCard(duty), _jobCardService) : null,
+              ? _inlineJobCard(() => _findDashboardJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); }),
           children: [
                 PersonalDayNoteSection(
@@ -8016,17 +7990,13 @@ class _CalendarPageState extends State<_CalendarPage> {
       return null;
     }
 
-    try {
-      return await _jobCardService.findMatchingJobCard(
-        turnNumber: turnNumber,
-        dutyDate: duty.date,
-        bookOn: duty.bookOn,
-        bookOff: duty.bookOff,
-        amendedTurn: duty.isAmendedTurn,
-      );
-    } catch (_) {
-      return null;
-    }
+    return _jobCardService.findMatchingJobCard(
+      turnNumber: turnNumber,
+      dutyDate: duty.date,
+      bookOn: duty.bookOn,
+      bookOff: duty.bookOff,
+      amendedTurn: duty.isAmendedTurn,
+    );
   }
 
   Future<void> _removeAdvanceAnnualLeaveRequest(DateTime date) async {
@@ -8366,7 +8336,7 @@ class _CalendarPageState extends State<_CalendarPage> {
             onPreviousDay: previous, onNextDay: next,
             onNavigationEnabledChanged: setNavigationEnabled,
             jobCardButton: duty != null && duty.dutyType == DutyType.working && !isGrantedAnnualLeave
-              ? _inlineJobCard(_findCalendarJobCard(duty), _jobCardService) : null,
+              ? _inlineJobCard(() => _findCalendarJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadMonth(); }),
           children: [
                 PersonalDayNoteSection(

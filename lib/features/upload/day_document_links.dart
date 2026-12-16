@@ -20,11 +20,78 @@ class DayDocumentLinks extends StatefulWidget {
 }
 
 class _DayDocumentLinksState extends State<DayDocumentLinks> {
-  late Future<List<Map<String, dynamic>>> _documents;
+  Future<List<Map<String, dynamic>>>? _documents;
   String? _opening;
   bool _expanded = false;
   @override
-  void initState() { super.initState(); _documents = _load(); }
+  void initState() {
+    super.initState();
+    if (!widget.tile) _documents = _loadWithTimeout();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadWithTimeout() =>
+      _load().timeout(const Duration(seconds: 15));
+
+  void _showTileDocuments() {
+    if (_documents == null) {
+      setState(() => _documents = _loadWithTimeout());
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .7),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: _documents,
+              builder: (context, snapshot) {
+                final rows = snapshot.data ?? [];
+                final loading = snapshot.connectionState != ConnectionState.done;
+                return Column(mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    Expanded(child: Text(
+                      loading || snapshot.hasError ? 'Documents' : 'Documents (${rows.length})',
+                      style: Theme.of(sheetContext).textTheme.titleLarge,
+                    )),
+                    IconButton(
+                      tooltip: 'Close documents',
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ]),
+                  if (loading)
+                    const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator())
+                  else if (snapshot.hasError)
+                    TextButton.icon(
+                      onPressed: () {
+                        if (!mounted) return;
+                        setState(() => _documents = _loadWithTimeout());
+                        setSheetState(() {});
+                      },
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry uploaded documents'),
+                    )
+                  else ...[
+                    if (rows.isEmpty) const Padding(
+                      padding: EdgeInsets.all(16), child: Text('No documents available')),
+                    for (final row in rows) ListTile(
+                      title: Text(_label(row['detected_type'])),
+                      subtitle: Text(row['original_filename']?.toString() ?? 'Uploaded document'),
+                      trailing: const Icon(Icons.open_in_new),
+                      onTap: () => _open(row),
+                    ),
+                  ],
+                ]);
+              },
+            ),
+          ),
+        )),
+      ),
+    );
+  }
 
   Future<List<Map<String, dynamic>>> _load() async {
     if (widget.loadDocuments != null) {
@@ -106,31 +173,14 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
     future: _documents,
     builder: (context, snapshot) {
       if (widget.tile) {
-        final loading = snapshot.connectionState != ConnectionState.done;
         final rows = snapshot.data ?? [];
-        return DayActionTile(icon: Icons.description_outlined,
-          label: loading ? 'Documents…' : snapshot.hasError ? 'Retry documents' : 'Documents (${rows.length})',
-          onTap: loading ? null : snapshot.hasError
-              ? () => setState(() => _documents = _load())
-              : () => showModalBottomSheet<void>(context: context,
-                  isScrollControlled: true, showDragHandle: true,
-                  builder: (sheetContext) => SafeArea(child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * .7),
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Text('Documents (${rows.length})', style: Theme.of(sheetContext).textTheme.titleLarge),
-                        if (rows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No documents available')),
-                        for (final row in rows) ListTile(
-                          title: Text(_label(row['detected_type'])),
-                          subtitle: Text(row['original_filename']?.toString() ?? 'Uploaded document'),
-                          trailing: const Icon(Icons.open_in_new),
-                          onTap: () => _open(row),
-                        ),
-                      ]),
-                    ),
-                  )),
-                ));
+        final loading = _documents != null && snapshot.connectionState != ConnectionState.done;
+        return DayActionTile(
+          icon: Icons.description_outlined,
+          label: _documents == null ? 'Documents' : loading ? 'Documents…'
+              : snapshot.hasError ? 'Retry documents' : 'Documents (${rows.length})',
+          onTap: _showTileDocuments,
+        );
       }
       if (snapshot.connectionState != ConnectionState.done) {
         return const Padding(padding: EdgeInsets.symmetric(vertical: 8),
@@ -138,7 +188,7 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
       }
       if (snapshot.hasError) {
         return TextButton.icon(
-          onPressed: () => setState(() => _documents = _load()),
+          onPressed: () => setState(() => _documents = _loadWithTimeout()),
           icon: const Icon(Icons.refresh), label: const Text('Retry uploaded documents'));
       }
       final rows = snapshot.data ?? [];
