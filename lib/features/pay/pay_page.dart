@@ -81,6 +81,16 @@ class PayAccentCard extends StatelessWidget {
   }
 }
 
+/// Display only: keep period selection and the existing payday rollover intact.
+String homePaydayLabel(PayPeriod period) {
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  final payday = period.payday;
+  return 'Next Pay Day (${payday.day.toString().padLeft(2, '0')} ${months[payday.month - 1]})';
+}
+
 class HomePayCard extends StatefulWidget {
   const HomePayCard({
     required this.userId,
@@ -184,7 +194,7 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               Text(
-                'Pay for ${displayDate(_period.start)} – ${displayDate(_period.end)}',
+                homePaydayLabel(_period),
               ),
               if (estimate?.plannedRestDays.isNotEmpty == true)
                 const Text('Includes scheduled rest-day working'),

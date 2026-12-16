@@ -2,7 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/features/pay/pay_page.dart';
 
+import 'package:roster_buddy/features/pay/roster_pay.dart';
+
 void main() {
+  test('Home shows next payday using the unchanged pay period rollover', () {
+    expect(homePaydayLabel(PayPeriod.shownOnHome(DateTime(2026, 12, 16))),
+      'Next Pay Day (01 January)');
+    expect(homePaydayLabel(PayPeriod.shownOnHome(DateTime(2027, 1, 1))),
+      'Next Pay Day (01 January)');
+    expect(homePaydayLabel(PayPeriod.shownOnHome(DateTime(2027, 1, 2))),
+      'Next Pay Day (29 January)');
+  });
+
   testWidgets('projected take-home is above and larger than take-home to date', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(
       body: PayTakeHomeSummary(projected: 4160.77, toDate: 3405.78),
