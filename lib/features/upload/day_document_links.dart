@@ -34,7 +34,7 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
 
   void _showTileDocuments() {
     if (_documents == null) {
-      setState(() => _documents = _loadWithTimeout());
+      setState(() { _documents = _loadWithTimeout(); });
     }
     showModalBottomSheet<void>(
       context: context,
@@ -68,7 +68,7 @@ class _DayDocumentLinksState extends State<DayDocumentLinks> {
                     TextButton.icon(
                       onPressed: () {
                         if (!mounted) return;
-                        setState(() => _documents = _loadWithTimeout());
+                        setState(() { _documents = _loadWithTimeout(); });
                         setSheetState(() {});
                       },
                       icon: const Icon(Icons.refresh),
