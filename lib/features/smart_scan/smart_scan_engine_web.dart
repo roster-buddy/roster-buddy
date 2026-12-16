@@ -30,9 +30,10 @@ class SmartScanException implements Exception {
 class SmartScanEngine {
   SmartScanEngine._();
   static bool get isSupported => true;
+  static bool get supportsBaseRosterPhotoGrid => true;
   static void cancel() => _cancelScan();
 
-  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) {
+  static Future<List<SmartScanResult>> recoverBaseRosterPages(List<SmartScanResult> pages) async {
     if (pages.every((p) => p.baseRosterRecovery.isEmpty)) return pages;
     final encoded = jsonEncode(pages.map((page) => {
       'fullText': page.fullText,

@@ -5,6 +5,18 @@ on:
     branches: [main]
     paths:
       - 'ios/**'
+      - 'browser-scanner/**'
+      - 'web/roster_scanner.mjs'
+      - 'lib/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/check-ios.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'browser-scanner/**'
+      - 'web/roster_scanner.mjs'
       - 'lib/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
@@ -15,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-ios
+  group: native-ios-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,7 +42,28 @@ jobs:
           cache: true
       - name: Get dependencies
         run: flutter pub get
-      - name: Compile native scanner and plugins
+      - name: Set up scanner asset tooling
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.22.0"
+      - name: Bundle the web OCR engine for iOS
+        run: |
+          npm ci --prefix browser-scanner
+          node browser-scanner/prepare-ios.mjs
+          npm test --prefix browser-scanner
+          node --test browser-scanner/ios-bridge.test.mjs
+      - name: Verify packaged PDF scanner across the WebKit bridge
+        run: |
+          npx --prefix browser-scanner playwright install webkit
+          node browser-scanner/test-ios-bridge.mjs
+      - name: Run iPhone parity and pay regression tests
+        run: >-
+          flutter test
+          test/core/widgets/personal_note_editor_native_test.dart
+          test/features/authentication/password_recovery_links_test.dart
+          test/roster_pay_test.dart
+          test/timesheet_overtime_rows_test.dart
+      - name: Compile iPhone app and scanner bridge
         # Compile for a physical iPhone target because ML Kit's MLImage
         # framework does not contain an iOS Simulator arm64 slice.
         # This remains an unsigned validation build and cannot be installed;

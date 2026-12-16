@@ -16,9 +16,10 @@ class SmartScanEngine {
 
   static void cancel() {}
 
-  static List<SmartScanResult> recoverBaseRosterPages(List<SmartScanResult> pages) => pages;
+  static Future<List<SmartScanResult>> recoverBaseRosterPages(List<SmartScanResult> pages) async => pages;
 
   static bool get isSupported => false;
+  static bool get supportsBaseRosterPhotoGrid => false;
 
   static Future<SmartScanResult> recogniseImage({
     required Uint8List bytes,
