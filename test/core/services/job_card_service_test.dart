@@ -38,7 +38,7 @@ void main() {
             {'id': id, 'storage_path': '$id.pdf', 'original_filename': '$id.pdf'},
           ];
         }
-        return http.Response(jsonEncode(result), 200,
+        return http.Response(jsonEncode(result), 200, request: request,
             headers: {'content-type': 'application/json'});
       }), authOptions: const AuthClientOptions(autoRefreshToken: false));
     service = JobCardService(supabase: client);
@@ -54,8 +54,9 @@ void main() {
       );
       expect(match?.jobCard.turnNumber, '$turn');
       expect(match?.documentId, 'doc-$turn');
-      expect(turnFilter, contains('${100 + turn}'));
-      expect(turnFilter, contains('$turn'));
+      final queriedTurns = RegExp(r'\d+').allMatches(turnFilter!)
+          .map((match) => match.group(0)).toList();
+      expect(queriedTurns, ['${100 + turn}', '$turn']);
     });
   }
   test('preserves an exact Sunday turn ahead of the alias', () async {
