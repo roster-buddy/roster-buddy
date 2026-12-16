@@ -135,7 +135,8 @@ class DayDetailsNavigator<T> extends StatefulWidget {
   final DateTime initialDate;
   final T initialData;
   final Future<T> Function(DateTime) loadDay;
-  final Widget Function(BuildContext, DateTime, T, VoidCallback, VoidCallback) builder;
+  final Widget Function(BuildContext, DateTime, T, VoidCallback, VoidCallback,
+      ValueChanged<bool>) builder;
 
   @override
   State<DayDetailsNavigator<T>> createState() => _DayDetailsNavigatorState<T>();
@@ -146,8 +147,17 @@ class _DayDetailsNavigatorState<T> extends State<DayDetailsNavigator<T>> {
   late T _data = widget.initialData;
   bool _loading = false;
   bool _failed = false;
+  bool _navigationEnabled = true;
+  double _horizontalDistance = 0;
+
+  void _setNavigationEnabled(bool enabled) {
+    if (mounted && _navigationEnabled != enabled) {
+      setState(() => _navigationEnabled = enabled);
+    }
+  }
 
   void _move(int offset) {
+    if (!_navigationEnabled || _loading) return;
     _load(DateTime(_date.year, _date.month, _date.day + offset));
   }
 
@@ -198,9 +208,30 @@ class _DayDetailsNavigatorState<T> extends State<DayDetailsNavigator<T>> {
     }
     // Recreate the day-specific state (edit controllers, job-card future,
     // notes, document links and history) whenever the date changes.
-    return KeyedSubtree(
-      key: ValueKey(_date),
-      child: widget.builder(context, _date, _data, () => _move(-1), () => _move(1)),
+    final canSwipe = _navigationEnabled && MediaQuery.viewInsetsOf(context).bottom == 0;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: canSwipe ? (_) => _horizontalDistance = 0 : null,
+      onHorizontalDragUpdate: canSwipe
+          ? (details) => _horizontalDistance += details.primaryDelta ?? 0
+          : null,
+      onHorizontalDragCancel: canSwipe ? () => _horizontalDistance = 0 : null,
+      onHorizontalDragEnd: canSwipe ? (details) {
+        final distance = _horizontalDistance;
+        _horizontalDistance = 0;
+        final velocity = details.primaryVelocity ?? 0;
+        // Ignore small accidental movements; allow a deliberate drag or flick.
+        if (distance.abs() >= 55 ||
+            (distance.abs() >= 16 && velocity.abs() >= 450 &&
+                distance.sign == velocity.sign)) {
+          _move(distance < 0 ? 1 : -1);
+        }
+      } : null,
+      child: KeyedSubtree(
+        key: ValueKey(_date),
+        child: widget.builder(context, _date, _data, () => _move(-1),
+            () => _move(1), _setNavigationEnabled),
+      ),
     );
   }
 }

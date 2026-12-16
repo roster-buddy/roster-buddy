@@ -40,6 +40,23 @@ void main() {
     expect(period.offset(-1).end, DateTime.utc(2026, 10, 3));
   });
 
+  test('bank holidays bring payday forward without moving the pay period', () {
+    final newYear = PayPeriod.containing(DateTime(2026, 12, 16));
+    expect(newYear.start, DateTime.utc(2026, 11, 29));
+    expect(newYear.end, DateTime.utc(2026, 12, 26));
+    expect(newYear.payday, DateTime.utc(2026, 12, 31));
+    expect(newYear.rolloverDay, DateTime.utc(2027, 1, 1));
+    expect(PayPeriod.shownOnHome(DateTime(2026, 12, 31, 23, 59)).start, newYear.start);
+    expect(PayPeriod.shownOnHome(DateTime(2027, 1, 1)).start, newYear.offset(1).start);
+    expect(newYear.offset(1).payday, DateTime.utc(2027, 1, 29));
+
+    // Good Friday 26 March 2027 is on the normal four-week pay cycle.
+    expect(newYear.offset(3).payday, DateTime.utc(2027, 3, 25));
+
+    // Boxing Day on Friday, with Christmas also a holiday on Thursday.
+    expect(PayPeriod(DateTime.utc(2025, 11, 23)).payday, DateTime.utc(2025, 12, 24));
+  });
+
   test('an explicit Saturday RDW is classified separately from a normal duty', () {
     final printed = Duty(
       date: DateTime(2026, 12, 19),
@@ -116,13 +133,13 @@ void main() {
     final now = DateTime(2026, 12, 5, 9, 38);
     final period = PayPeriod.shownOnHome(now);
     expect(period.start, DateTime.utc(2026, 11, 29));
-    expect(period.rolloverDay, DateTime.utc(2027, 1, 2));
+    expect(period.rolloverDay, DateTime.utc(2027, 1, 1));
     expect(period.homeRefreshDelay(now), const Duration(hours: 12));
     expect(period.homeRefreshDelay(now).inMilliseconds, lessThan(2147483647));
     final before = DateTime(2026, 12, 4, 23, 59, 30);
     expect(PayPeriod.shownOnHome(before).homeRefreshDelay(before),
         const Duration(seconds: 30));
-    expect(period.homeRefreshDelay(DateTime(2027, 1, 2)),
+    expect(period.homeRefreshDelay(DateTime(2027, 1, 1)),
         const Duration(seconds: 1));
   });
 

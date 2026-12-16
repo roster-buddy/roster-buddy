@@ -88,7 +88,7 @@ String homePaydayLabel(PayPeriod period) {
     'July', 'August', 'September', 'October', 'November', 'December',
   ];
   final payday = period.payday;
-  return 'Next Pay Day (${payday.day.toString().padLeft(2, '0')} ${months[payday.month - 1]})';
+  return 'Next Pay Day ${payday.day.toString().padLeft(2, '0')} ${months[payday.month - 1]}';
 }
 
 class HomePayCard extends StatefulWidget {

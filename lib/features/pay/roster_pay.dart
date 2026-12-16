@@ -14,6 +14,60 @@ String payMoney(num value) {
   return '${value < 0 ? '−' : ''}£$whole.${parts.last}';
 }
 
+// Standard England and Wales bank holidays, computed locally so projected pay
+// dates and Home rollover also work offline. Special one-off holidays require
+// an updated calendar (see https://www.gov.uk/bank-holidays).
+bool _isEnglandWalesBankHoliday(DateTime value) {
+  final date = DateTime.utc(value.year, value.month, value.day);
+  final year = date.year;
+  final newYear = DateTime.utc(year, 1, 1);
+  final christmas = DateTime.utc(year, 12, 25);
+  final boxingDay = DateTime.utc(year, 12, 26);
+
+  // Gregorian Easter Sunday (Meeus/Jones/Butcher algorithm).
+  final a = year % 19;
+  final b = year ~/ 100;
+  final c = year % 100;
+  final d = b ~/ 4;
+  final e = b % 4;
+  final f = (b + 8) ~/ 25;
+  final g = (b - f + 1) ~/ 3;
+  final h = (19 * a + b - d - g + 15) % 30;
+  final i = c ~/ 4;
+  final k = c % 4;
+  final l = (32 + 2 * e + 2 * i - h - k) % 7;
+  final m = (a + 11 * h + 22 * l) ~/ 451;
+  final n = h + l - 7 * m + 114;
+  final easter = DateTime.utc(year, n ~/ 31, n % 31 + 1);
+
+  DateTime firstMonday(int month) {
+    final first = DateTime.utc(year, month);
+    return first.add(Duration(days: (DateTime.monday - first.weekday) % 7));
+  }
+
+  DateTime lastMonday(int month) {
+    final last = DateTime.utc(year, month + 1, 0);
+    return last.subtract(Duration(days: (last.weekday - DateTime.monday) % 7));
+  }
+
+  final holidays = <DateTime>{
+    newYear, christmas, boxingDay,
+    easter.subtract(const Duration(days: 2)),
+    easter.add(const Duration(days: 1)),
+    firstMonday(5), lastMonday(5), lastMonday(8),
+  };
+  for (final holiday in [newYear, christmas, boxingDay]) {
+    if (holiday.weekday < DateTime.saturday) continue;
+    var substitute = holiday;
+    do {
+      substitute = substitute.add(const Duration(days: 1));
+    } while (substitute.weekday >= DateTime.saturday ||
+        holidays.contains(substitute));
+    holidays.add(substitute);
+  }
+  return holidays.contains(date);
+}
+
 class PayPeriod {
   const PayPeriod(this.start);
   final DateTime start;
@@ -49,7 +103,13 @@ class PayPeriod {
   }
 
   DateTime get end => start.add(const Duration(days: 27));
-  DateTime get payday => end.add(const Duration(days: 6));
+  DateTime get payday {
+    var day = end.add(const Duration(days: 6));
+    while (day.weekday >= DateTime.saturday || _isEnglandWalesBankHoliday(day)) {
+      day = day.subtract(const Duration(days: 1));
+    }
+    return day;
+  }
 
   PayPeriod offset(int periods) =>
       PayPeriod(start.add(Duration(days: periods * 28)));

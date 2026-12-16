@@ -147,7 +147,7 @@ void main() {
               pending.add(result);
               return result.future;
             },
-            builder: (_, date, data, previous, next) => DayDetailsPanel(
+            builder: (_, date, data, previous, next, _) => DayDetailsPanel(
               summary: DayNavigationHeader(date: date, onPrevious: previous, onNext: next),
               body: [Text(data), const TextField()],
               actions: [Text('Actions for ${date.day}')],
@@ -194,7 +194,7 @@ void main() {
           if (++attempts == 1) throw StateError('Offline');
           return 'New duty';
         },
-        builder: (_, date, data, previous, next) => DayDetailsPanel(
+        builder: (_, date, data, previous, next, _) => DayDetailsPanel(
           summary: DayNavigationHeader(date: date, onPrevious: previous, onNext: next),
           body: [Text(data)],
           actions: const [],
@@ -210,6 +210,57 @@ void main() {
     expect(attempts, 2);
     expect(find.text('New duty'), findsOneWidget);
     expect(find.text('Thursday 17 December 2026'), findsOneWidget);
+  });
+
+
+  testWidgets('horizontal swipes navigate dates, but vertical drags and editing do not',
+      (tester) async {
+    final requested = <DateTime>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: DayDetailsNavigator<String>(
+        initialDate: DateTime(2026, 12, 31),
+        initialData: 'Turn 213',
+        loadDay: (date) async {
+          requested.add(date);
+          return 'Duty ${date.day}';
+        },
+        builder: (_, date, data, previous, next, setNavigationEnabled) => DayDetailsPanel(
+          summary: DayNavigationHeader(date: date, onPrevious: previous, onNext: next),
+          body: [
+            Text(data),
+            TextButton(onPressed: () => setNavigationEnabled(false),
+                child: const Text('Begin editing')),
+            TextButton(onPressed: () => setNavigationEnabled(true),
+                child: const Text('Finish editing')),
+            for (int i = 0; i < 20; i++) Text('Detail row $i'),
+          ],
+          actions: const [],
+        ),
+      ),
+    )));
+    await tester.drag(find.text('Thursday 31 December 2026'), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    expect(requested, [DateTime(2027, 1, 1)]);
+    expect(find.text('Friday 1 January 2027'), findsOneWidget);
+    await tester.drag(find.text('Friday 1 January 2027'), const Offset(150, 0));
+    await tester.pumpAndSettle();
+    expect(requested.last, DateTime(2026, 12, 31));
+    expect(requested.length, 2);
+
+    await tester.tap(find.text('Begin editing'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('Thursday 31 December 2026'), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    expect(requested.length, 2);
+    await tester.tap(find.text('Finish editing'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('Duty 31'), const Offset(0, -150));
+    await tester.pumpAndSettle();
+    expect(requested.length, 2);
+    await tester.drag(find.text('Thursday 31 December 2026'), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    expect(requested.last, DateTime(2027, 1, 1));
+    expect(requested.length, 3);
   });
 
 }

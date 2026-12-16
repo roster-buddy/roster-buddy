@@ -3782,13 +3782,14 @@ class _DashboardPageState extends State<_DashboardPage> {
           pendingRdw: _dashboardPendingRdwDates.contains(_dashboardDateKey(date)),
         ),
         loadDay: _loadDashboardDayForNavigation,
-        builder: (context, date, data, previous, next) {
+        builder: (context, date, data, previous, next, setNavigationEnabled) {
           final duty = data.duty;
           final leaveRequest = data.leaveRequest;
           final isGrantedAnnualLeave = leaveRequest?.status == AnnualLeaveRequestStatus.granted;
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
             onPreviousDay: previous, onNextDay: next,
+            onNavigationEnabledChanged: setNavigationEnabled,
             jobCardButton: duty != null && duty.dutyType.countsAsWorking &&
                 (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)
               ? _inlineJobCard(_findDashboardJobCard(duty), _jobCardService) : null,
@@ -8354,7 +8355,7 @@ class _CalendarPageState extends State<_CalendarPage> {
         initialDate: date,
         initialData: duty,
         loadDay: _loadCalendarDayForNavigation,
-        builder: (context, date, duty, previous, next) {
+        builder: (context, date, duty, previous, next, setNavigationEnabled) {
           final leaveRequest = _leaveRequestsByDate[_dateKey(date)];
           final isGrantedAnnualLeave = leaveRequest?.status == AnnualLeaveRequestStatus.granted;
           final pendingMove = _restDayMoves.where((move) => restDayMovePairs(move.notes!).any(
@@ -8363,6 +8364,7 @@ class _CalendarPageState extends State<_CalendarPage> {
         return _PinnedDayPanel(
           summary: DayShiftSummary(date: date, duty: duty, annualLeave: isGrantedAnnualLeave,
             onPreviousDay: previous, onNextDay: next,
+            onNavigationEnabledChanged: setNavigationEnabled,
             jobCardButton: duty != null && duty.dutyType == DutyType.working && !isGrantedAnnualLeave
               ? _inlineJobCard(_findCalendarJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadMonth(); }),
@@ -11746,7 +11748,8 @@ class DayShiftSummary extends StatefulWidget {
   const DayShiftSummary({super.key, required this.date, required this.duty,
     required this.annualLeave, required this.onChanged,
     this.loadRosteredShift, this.openRosteredJobCard, this.jobCardButton, this.saveTimes,
-    this.onPreviousDay, this.onNextDay});
+    this.onPreviousDay, this.onNextDay, this.onNavigationEnabledChanged});
+  final ValueChanged<bool>? onNavigationEnabledChanged;
   final VoidCallback? onPreviousDay;
   final VoidCallback? onNextDay;
   final Future<void> Function(String on, String off, String remarks)? saveTimes;
@@ -11858,6 +11861,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       _error = null;
       _editing = true;
     });
+    widget.onNavigationEnabledChanged?.call(false);
     // The field is already mounted, so focus is requested in the user's tap.
     // Deferring this until another frame can lose keyboard activation on iOS.
     _finish.selection = TextSelection(baseOffset: 0, extentOffset: _finish.text.length);
@@ -11901,6 +11905,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       if (!mounted) return;
       FocusScope.of(context).unfocus();
       setState(() { _savedStart = on; _savedFinish = off; _savedRemarks = remarks; _start.text = on; _finish.text = off; _editing = false; _saving = false; });
+      widget.onNavigationEnabledChanged?.call(true);
       widget.onChanged();
     } catch (_) {
       if (mounted) setState(() { _saving = false; _error = 'Could not save times. Please retry.'; });
@@ -12144,6 +12149,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
                 if (_editing) IconButton(tooltip: 'Cancel time edit', onPressed: _saving ? null : () {
                   FocusScope.of(context).unfocus();
                   setState(() { _editing = false; _error = null; _start.text = _savedStart; _finish.text = _savedFinish; });
+                  widget.onNavigationEnabledChanged?.call(true);
                 }, icon: const Icon(Icons.close, size: 18)),
                 Flexible(child: TextButton(onPressed: _saving ? null : _editing ? _save : _beginEdit,
                   child: Text(_saving ? 'Saving…' : _editing ? 'Save' : 'Edit times',
