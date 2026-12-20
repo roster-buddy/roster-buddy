@@ -5305,11 +5305,12 @@ Future<RosterHistory> _loadDutyHistory(
 
 class RosterHistorySection extends StatefulWidget {
   const RosterHistorySection({super.key, required this.loadHistory,
-    required this.onChanged, this.hideEntry});
+    required this.onChanged, this.hideEntry, this.openOriginalDocument});
 
   final VoidCallback onChanged;
   final Future<RosterHistory> Function() loadHistory;
   final Future<void> Function(Duty)? hideEntry;
+  final Future<void> Function(String documentId)? openOriginalDocument;
 
   @override
   State<RosterHistorySection> createState() => _DutyHistorySectionState();
@@ -5354,6 +5355,26 @@ class _DutyHistorySectionState extends State<RosterHistorySection> {
                 refreshFailed = true;
                 error = 'Could not refresh roster history. Please retry.';
               });
+            }
+          }
+
+          Future<void> openOriginal(String documentId) async {
+            try {
+              final opener = widget.openOriginalDocument;
+              if (opener != null) {
+                await opener(documentId);
+              } else {
+                await openUploadedDocument(() async {
+                  final client = Supabase.instance.client;
+                  final document = await client.from('roster_documents')
+                      .select('storage_path').eq('id', documentId).single();
+                  return client.storage.from('roster-documents')
+                      .createSignedUrl(document['storage_path'] as String, 300);
+                });
+              }
+            } catch (_) {
+              if (!sheetContext.mounted) return;
+              update(() { error = 'Could not open the uploaded sheet. Please retry.'; });
             }
           }
 
@@ -5448,6 +5469,7 @@ class _DutyHistorySectionState extends State<RosterHistorySection> {
                         child: _DutyHistoryEntry(
                           duty: entry,
                           isCurrent: isCurrent(entry),
+                          onOpenOriginal: busy || refreshFailed ? null : openOriginal,
                           onDelete: busy || refreshFailed || entry.historyKey == null
                               ? null : () => delete(entry),
                         ),
@@ -5534,11 +5556,12 @@ class _DutyHistorySectionState extends State<RosterHistorySection> {
 }
 
 class _DutyHistoryEntry extends StatelessWidget {
-  const _DutyHistoryEntry({required this.duty, required this.isCurrent, this.onDelete});
+  const _DutyHistoryEntry({required this.duty, required this.isCurrent, this.onDelete, this.onOpenOriginal});
 
   final Duty duty;
   final bool isCurrent;
   final VoidCallback? onDelete;
+  final Future<void> Function(String)? onOpenOriginal;
 
   @override
   Widget build(BuildContext context) {
@@ -5549,6 +5572,11 @@ class _DutyHistoryEntry extends StatelessWidget {
         ? 'ALD'
         : _historySourceLabel(duty.source);
     final String dutyLabel = _historyDutyLabel(duty);
+    final isAmendment = const {RosterSource.tenDay, RosterSource.sevenDay,
+      RosterSource.fortyEightHour}.contains(duty.source);
+    final documentId = duty.sourceDocumentId;
+    final hasOriginal = isAmendment && documentId != null &&
+        documentId.isNotEmpty && duty.historyKey?.startsWith('sheet:') == true;
 
     final List<String> details = <String>[];
 
@@ -5588,16 +5616,38 @@ class _DutyHistoryEntry extends StatelessWidget {
         children: [
           Row(
             children: [
-              _RosterSourceBadge(source: duty.source),
-              const SizedBox(width: 8),
+              if (!isAmendment) ...[
+                _RosterSourceBadge(source: duty.source),
+                const SizedBox(width: 8),
+              ],
               Expanded(
-                child: Text(
-                  source,
-                  style: const TextStyle(
-                    color: Color(0xFF102A43),
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+                child: hasOriginal
+                    ? OutlinedButton(
+                        key: ValueKey('history-original-${duty.historyKey}'),
+                        onPressed: onOpenOriginal == null ? null :
+                            () => onOpenOriginal!(documentId!),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1769AA),
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFF1769AA)),
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.description_outlined, size: 19),
+                          const SizedBox(width: 7),
+                          Flexible(child: Text(source,
+                            style: const TextStyle(fontWeight: FontWeight.w800))),
+                        ]),
+                      )
+                    : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(source, style: const TextStyle(
+                          color: Color(0xFF102A43), fontWeight: FontWeight.w800)),
+                        if (isAmendment && onOpenOriginal != null)
+                          const Text('Original upload unavailable',
+                            style: TextStyle(color: Color(0xFF52667A), fontSize: 11)),
+                      ]),
               ),
               if (isCurrent)
                 Container(
