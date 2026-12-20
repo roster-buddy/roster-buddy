@@ -118,12 +118,13 @@ class RosterNavigationBar extends StatelessWidget {
   Widget build(BuildContext context) => NavigationBar(
     selectedIndex: index,
     onDestinationSelected: onSelected,
+    // Labels are always visible; redundant tooltips require a route Overlay.
     destinations: const [
-      NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-      NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Calendar'),
-      NavigationDestination(icon: Icon(Icons.upload_file_outlined), selectedIcon: Icon(Icons.upload_file), label: 'Upload'),
-      NavigationDestination(icon: Icon(Icons.flight_takeoff), selectedIcon: Icon(Icons.flight), label: 'Annual Leave'),
-      NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
+      NavigationDestination(tooltip: '', icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+      NavigationDestination(tooltip: '', icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Calendar'),
+      NavigationDestination(tooltip: '', icon: Icon(Icons.upload_file_outlined), selectedIcon: Icon(Icons.upload_file), label: 'Upload'),
+      NavigationDestination(tooltip: '', icon: Icon(Icons.flight_takeoff), selectedIcon: Icon(Icons.flight), label: 'Annual Leave'),
+      NavigationDestination(tooltip: '', icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
     ],
   );
 }
