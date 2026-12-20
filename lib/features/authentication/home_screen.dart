@@ -9,6 +9,7 @@ import '../upload/storage_service.dart';
 import '../notifications/shift_reminder_link.dart';
 import '../../core/widgets/top_notice_banner.dart';
 import '../../core/widgets/day_details_panel.dart';
+import '../../core/widgets/roster_navigation.dart';
 import '../../core/widgets/personal_day_note_section.dart';
 import '../../core/services/personal_day_note_service.dart';
 import 'package:flutter/services.dart';
@@ -370,6 +371,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static const Color railwayBlue = Color(0xFF1769AA);
   static const Color background = Color(0xFFF4F7FA);
 
+  RosterNavigationController? _sharedNavigation;
   int _selectedIndex = 0;
   bool _annualLeaveFromSettings = false;
   final TopNoticeBanner _rosterBanner = TopNoticeBanner();
@@ -417,6 +419,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _sharedNavigation?.unregister(this);
     _rosterNoticeTimer?.cancel();
     _rosterBanner.dismiss();
     super.dispose();
@@ -620,6 +623,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _selectMainTab(int index) async {
+    if (!mounted) return;
+    if (index == 2) {
+      await _openUploadPicker();
+      return;
+    }
+    if (index == 1) _calendarKey.currentState?.showCurrentMonth();
+    setState(() {
+      if (index == 0 || index == 1) _dashboardRefreshVersion++;
+      _annualLeaveFromSettings = false;
+      _selectedIndex = index;
+    });
+  }
+
   Future<void> _navigateFromChild(int destination) async {
     if (destination == 2) {
       await _openUploadPicker();
@@ -776,6 +793,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final navigation = RosterNavigationScope.maybeOf(context);
+    final route = ModalRoute.of(context);
+    _sharedNavigation = navigation;
+    if (navigation != null && route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_sharedNavigation, navigation)) {
+          navigation.register(this, route, _selectedIndex, _selectMainTab);
+        }
+      });
+    }
     final String email =
         Supabase.instance.client.auth.currentUser?.email ?? 'Roster Buddy user';
 
@@ -906,27 +933,9 @@ class _HomeScreenState extends State<HomeScreen> {
       body: SafeArea(
         child: IndexedStack(index: _selectedIndex, children: pages),
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: navigation == null ? NavigationBar(
         selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) async {
-          if (index == 2) {
-            await _openUploadPicker();
-            return;
-          }
-
-          if (index == 1) {
-            _calendarKey.currentState?.showCurrentMonth();
-          }
-
-          setState(() {
-            if (index == 0 || index == 1) {
-              _dashboardRefreshVersion++;
-            }
-
-            _annualLeaveFromSettings = false;
-            _selectedIndex = index;
-          });
-        },
+        onDestinationSelected: _selectMainTab,
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -954,7 +963,7 @@ class _HomeScreenState extends State<HomeScreen> {
             label: 'Settings',
           ),
         ],
-      ),
+      ) : null,
     );
   }
 }
@@ -2789,7 +2798,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
           ),
         ),
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: RosterNavigationScope.maybeOf(context) == null ? NavigationBar(
         selectedIndex: widget.currentTabIndex,
         onDestinationSelected: (int index) {
           Navigator.of(context).pop(index);
@@ -2821,7 +2830,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
             label: 'Settings',
           ),
         ],
-      ),
+      ) : null,
     );
   }
 }

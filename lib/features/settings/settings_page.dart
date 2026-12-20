@@ -1,3 +1,4 @@
+import '../../core/widgets/roster_navigation.dart';
 import '../../core/services/driver_email_identity.dart';
 import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
@@ -893,7 +894,7 @@ class _AnnualLeaveSettingsPageState extends State<AnnualLeaveSettingsPage> {
           ),
         ),
       ),
-      bottomNavigationBar: widget.embedded
+      bottomNavigationBar: widget.embedded || RosterNavigationScope.maybeOf(context) != null
           ? null
           : NavigationBar(
               selectedIndex: widget.currentTabIndex,
