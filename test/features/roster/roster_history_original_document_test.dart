@@ -28,7 +28,7 @@ void main() {
       openOriginalDocument: (id) async { opened.add(id); },
     ))));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Roster History'));
+    await tester.tap(find.text('Roster\nHistory'));
     await tester.pumpAndSettle();
     expect(find.text('48H'), findsNothing);
     expect(find.text('7D'), findsNothing);
