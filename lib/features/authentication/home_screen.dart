@@ -5625,7 +5625,7 @@ class _DutyHistoryEntry extends StatelessWidget {
                     ? OutlinedButton(
                         key: ValueKey('history-original-${duty.historyKey}'),
                         onPressed: onOpenOriginal == null ? null :
-                            () => onOpenOriginal!(documentId!),
+                            () => onOpenOriginal!(documentId),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1769AA),
                           backgroundColor: Colors.white,
