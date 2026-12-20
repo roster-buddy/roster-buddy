@@ -51,6 +51,7 @@ class Duty {
     this.pageNumber,
     this.rawText,
     this.historyKey,
+    this.sourceDocumentId,
     this.historyAliasKeys = const [],
   });
 
@@ -126,6 +127,9 @@ class Duty {
 
   /// Stable identity of one dated entry; never used to match a driver.
   final String? historyKey;
+
+  /// Original uploaded document for a matched sheet row, not a history key.
+  final String? sourceDocumentId;
 
   /// Existing rows represented by the same visible history card.
   final List<String> historyAliasKeys;
@@ -222,6 +226,7 @@ class Duty {
     int? pageNumber,
     String? rawText,
     String? historyKey,
+    String? sourceDocumentId,
     List<String>? historyAliasKeys,
   }) {
     return Duty(
@@ -242,6 +247,7 @@ class Duty {
       pageNumber: pageNumber ?? this.pageNumber,
       rawText: rawText ?? this.rawText,
       historyKey: historyKey ?? this.historyKey,
+      sourceDocumentId: sourceDocumentId ?? this.sourceDocumentId,
       historyAliasKeys: historyAliasKeys ?? this.historyAliasKeys,
     );
   }

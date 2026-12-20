@@ -19,7 +19,7 @@ class DutyResolver {
   static const String _profileTableName = 'driver_profiles';
   static const String _dutyTableName = 'document_duties';
   static const String _dutyColumns =
-      'id, duty_date, source, duty_type, turn_number, book_on, book_off, '
+      'id, document_id, duty_date, source, duty_type, turn_number, book_on, book_off, '
       'rostered_minutes, remarks, driver_number, payroll_number, '
       'driver_name, depot, amendment_code, mileage, page_number, raw_text';
   static const String _annualLeavePeriodTableName = 'annual_leave_periods';
@@ -631,7 +631,7 @@ class DutyResolver {
     final payrollNumber = _normaliseIdentifier(profile['payroll_number']);
     if (payrollNumber == null && rosterNumber == null) return null;
     final query = _supabase.from(_dutyTableName)
-        .select('document_id, $_dutyColumns')
+        .select(_dutyColumns)
         .eq('duty_date', _databaseDate(day)).eq('source', 'base_roster');
     final filter = applicableDutyFilter(payrollNumber: payrollNumber, rosterNumber: rosterNumber);
     final rows = await (filter == null ? query : query.or(filter));
@@ -1536,6 +1536,7 @@ class DutyResolver {
       historyKey: RosterHistoryVisibility.recordKey(
         'sheet', row['id'], DateTime.parse(dateValue),
       ),
+      sourceDocumentId: _nullableString(row['document_id']),
       source: _rosterSource(row['source']),
       dutyType: _dutyType(row['duty_type']),
       turnNumber: _nullableString(row['turn_number']),

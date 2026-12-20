@@ -73,7 +73,7 @@ void main() {
               'turn_number': '209', 'payroll_number': '21910', 'book_on': '13:37', 'book_off': '23:11'},
             {'id': 'bad-copy', 'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '997', 'payroll_number': '21910', 'book_on': '04:01', 'book_off': '12:58'},
-            {'id': 'good-copy', 'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
+            {'id': 'good-copy', 'document_id': 'good-original-sheet', 'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '204', 'payroll_number': '21910', 'book_on': '04:25', 'book_off': '12:58'},
             {'duty_date': '2026-11-25', 'source': '48_hour', 'duty_type': 'working',
               'turn_number': '999', 'payroll_number': 'other-driver'},
@@ -127,6 +127,8 @@ void main() {
       expect(result['2026-11-25']?.turnNumber, '204');
       expect(result['2026-11-25']?.bookOn, '04:25');
       expect(allocations['2026-11-25']?.historyKey, 'sheet:good-copy:2026-11-25');
+      expect(allocations['2026-11-25']?.sourceDocumentId, 'good-original-sheet');
+      expect(allocations['2026-11-25']?.copyWith().sourceDocumentId, 'good-original-sheet');
     } finally {
       if (!release.isCompleted) release.complete();
       await client.dispose();
