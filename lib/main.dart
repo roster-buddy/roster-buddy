@@ -1,4 +1,5 @@
 import 'core/formatters/roster_date_format.dart';
+import 'core/widgets/roster_navigation.dart';
 import 'core/services/roster_theme_preference.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -24,10 +25,23 @@ Future<void> main() async {
   runApp(RosterBuddyApp(recoveryLink: recoveryLink));
 }
 
-class RosterBuddyApp extends StatelessWidget {
+class RosterBuddyApp extends StatefulWidget {
   const RosterBuddyApp({super.key, this.recoveryLink});
 
   final Uri? recoveryLink;
+
+  @override
+  State<RosterBuddyApp> createState() => _RosterBuddyAppState();
+}
+
+class _RosterBuddyAppState extends State<RosterBuddyApp> {
+  final _navigation = RosterNavigationController();
+
+  @override
+  void dispose() {
+    _navigation.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +49,10 @@ class RosterBuddyApp extends StatelessWidget {
       valueListenable: RosterThemePreference.mode,
       builder: (context, selectedMode, _) => MaterialApp(
         title: 'Roster Buddy',
+        navigatorObservers: [_navigation.observer],
+        builder: (context, child) => RosterNavigationHost(
+          controller: _navigation, child: child!,
+        ),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: const [RosterDateLocalizationsDelegate()],
         themeMode: selectedMode,
@@ -115,9 +133,9 @@ class RosterBuddyApp extends StatelessWidget {
             unselectedItemColor: Color(0xFFB5C2D1),
           ),
         ),
-        home: recoveryLink == null
+        home: widget.recoveryLink == null
             ? const SessionStartup()
-            : PasswordResetScreen(recoveryLink: recoveryLink),
+            : PasswordResetScreen(recoveryLink: widget.recoveryLink),
       ),
     );
   }

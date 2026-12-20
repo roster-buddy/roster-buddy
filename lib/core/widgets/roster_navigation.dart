@@ -1,0 +1,158 @@
+import 'package:flutter/material.dart';
+
+/// One tab bar outside the Navigator, so routes and modal sheets share it.
+class RosterNavigationController extends ChangeNotifier {
+  RosterNavigationController() {
+    observer = _RosterRouteObserver(_scheduleRefresh);
+  }
+
+  late final NavigatorObserver observer;
+  Route<dynamic>? _home;
+  Object? _owner;
+  Future<void> Function(int)? _select;
+  int _index = 0;
+  bool _busy = false;
+  bool _disposed = false;
+  bool _refreshScheduled = false;
+
+  bool get active => _home?.isActive == true && _select != null;
+  int get index => _index;
+
+  void register(Object owner, Route<dynamic> route, int index,
+      Future<void> Function(int) select) {
+    if (_disposed) return;
+    final changed = _owner != owner || _home != route || _index != index;
+    _owner = owner;
+    _home = route;
+    _index = index;
+    _select = select;
+    if (changed) _scheduleRefresh();
+  }
+
+  void unregister(Object owner) {
+    if (_owner != owner) return;
+    _owner = null;
+    _home = null;
+    _select = null;
+    _scheduleRefresh();
+  }
+
+  void _scheduleRefresh() {
+    if (_disposed || _refreshScheduled) return;
+    _refreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshScheduled = false;
+      if (!_disposed) notifyListeners();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Follow normal Back/PopScope rules. Never force-dismiss a protected
+  /// confirmation or an in-flight save to get back to the main tabs.
+  Future<void> navigate(int destination) async {
+    final home = _home;
+    final owner = _owner;
+    final navigator = home?.navigator;
+    if (_busy || home == null || navigator == null || !active) return;
+    _busy = true;
+    try {
+      final routeObserver = observer as _RosterRouteObserver;
+      while (active && _owner == owner && !home.isCurrent) {
+        final before = routeObserver.top;
+        if (before == null || before == home) return;
+        final handled = await navigator.maybePop();
+        if (!handled || identical(before, routeObserver.top)) return;
+        // Let any page/sheet completion callbacks finish before another pop.
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (active && _owner == owner && home.isCurrent) {
+        await _select?.call(destination);
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+class _RosterRouteObserver extends NavigatorObserver {
+  _RosterRouteObserver(this.onChanged);
+  final VoidCallback onChanged;
+  Route<dynamic>? top;
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    top = topRoute;
+    onChanged();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    onChanged();
+  }
+}
+
+class RosterNavigationScope extends InheritedWidget {
+  const RosterNavigationScope({super.key, required this.controller, required super.child});
+  final RosterNavigationController controller;
+
+  static RosterNavigationController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<RosterNavigationScope>()?.controller;
+
+  @override
+  bool updateShouldNotify(RosterNavigationScope oldWidget) =>
+      oldWidget.controller != controller;
+}
+
+class RosterNavigationBar extends StatelessWidget {
+  const RosterNavigationBar({super.key, required this.index, required this.onSelected});
+  final int index;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) => NavigationBar(
+    selectedIndex: index,
+    onDestinationSelected: onSelected,
+    destinations: const [
+      NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+      NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Calendar'),
+      NavigationDestination(icon: Icon(Icons.upload_file_outlined), selectedIcon: Icon(Icons.upload_file), label: 'Upload'),
+      NavigationDestination(icon: Icon(Icons.flight_takeoff), selectedIcon: Icon(Icons.flight), label: 'Annual Leave'),
+      NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
+    ],
+  );
+}
+
+class RosterNavigationHost extends StatelessWidget {
+  const RosterNavigationHost({super.key, required this.controller, required this.child});
+  final RosterNavigationController controller;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => RosterNavigationScope(
+    controller: controller,
+    child: AnimatedBuilder(
+      animation: controller,
+      child: child,
+      builder: (context, navigator) {
+        final media = MediaQuery.of(context);
+        // The keyboard temporarily occupies the bottom of the screen;
+        // keep editing space and bring the bar back as soon as it closes.
+        final showBar = controller.active && media.viewInsets.bottom == 0;
+        final navMedia = showBar ? media.removePadding(removeBottom: true) : media;
+        return Column(children: [
+          // Always retain the same Navigator ancestry and its route stack.
+          Expanded(child: MediaQuery(data: navMedia, child: navigator!)),
+          if (showBar) RosterNavigationBar(
+            index: controller.index, onSelected: controller.navigate,
+          ),
+        ]);
+      },
+    ),
+  );
+}
