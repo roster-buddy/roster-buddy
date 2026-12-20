@@ -6,21 +6,22 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../supabase_config.dart';
+import 'password_recovery_links.dart';
 import 'password_reset_link_stub.dart'
     if (dart.library.js_interop) 'password_reset_link_web.dart';
 import 'sign_in_screen.dart';
 
-const _resetRedirect = 'https://roster-buddy.github.io/roster-buddy/';
-
 Uri? takePasswordRecoveryLink() {
   if (!kIsWeb) return null;
   final uri = Uri.base;
-  final fragment = Uri.tryParse('?${uri.fragment}')?.queryParameters;
-  if (fragment?['type'] != 'recovery' &&
-      fragment?['error_code'] != 'otp_expired') {
-    return null;
-  }
-  clearPasswordResetFragment(uri);
+  if (!isPasswordRecoveryCallback(uri)) return null;
+  final query = Map<String, String>.of(uri.queryParameters)
+    ..remove('error')
+    ..remove('error_code')
+    ..remove('error_description');
+  clearPasswordResetFragment(
+    query.isEmpty ? uri.replace(query: '') : uri.replace(queryParameters: query),
+  );
   return uri;
 }
 
@@ -112,7 +113,7 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
       } else {
         await _client.auth.resetPasswordForEmail(
           _email.text.trim(),
-          redirectTo: _resetRedirect,
+          redirectTo: passwordResetRedirect,
         );
         if (mounted) setState(() => _emailSent = true);
       }
