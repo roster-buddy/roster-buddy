@@ -190,8 +190,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   String _payrollText(TimesheetAttendanceRow row) =>
       'Rostered: ${row.type == 'RW' ? 'Rest day (00:00–00:00)' : '${row.plannedOn}–${row.plannedOff}'}\n'
       'Worked: ${row.workedOn}–${row.workedOff}\n'
-      '${row.type == 'RW' ? 'Attendance: RW — rest-day working' : row.type == 'OW?' ? 'Attendance: OW — meaning not confirmed; worked duration exceeds rostered by ${timesheetExtraMinutes(row)} min' : 'Attendance: ${row.type} · Overtime on sheet: ${timesheetExtraMinutes(row)} min'}'
-      '${row.type != 'RW' && row.type != 'OW?' && _payrollOvertime(row, _scanBase[row.date]) != timesheetExtraMinutes(row) ? '\nTotal including Spare allocation: ${_payrollOvertime(row, _scanBase[row.date])} min' : ''}';
+      '${row.type == 'RW' ? 'Attendance: RW — rest-day working' : 'Attendance: ${row.type} · Overtime on sheet: ${timesheetExtraMinutes(row)} min'}'
+      '${row.type != 'RW' && _payrollOvertime(row, _scanBase[row.date]) != timesheetExtraMinutes(row) ? '\nTotal including Spare allocation: ${_payrollOvertime(row, _scanBase[row.date])} min' : ''}';
 
   String _rosterText(String date) {
     if (!_rosterChecked) return 'Roster lookup unavailable';
@@ -244,7 +244,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   bool _canUpdate(TimesheetAttendanceRow row) {
     final duty = _scanDuties[row.date];
-    if (row.type == 'OW?' || !_rosterChecked ||
+    if (!_rosterChecked ||
         (!_discrepancies.contains(_rowId(row)) &&
             !(row.type == 'O?' && _payrollStatuses[_rowId(row)] == 'Overtime code unclear — check original')) ||
         _payrollRows.where((other) => other.date == row.date).length != 1 ||
@@ -366,31 +366,27 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       comparisons.add((label: 'Roster Buddy', value: app));
     }
 
-    if (row.type == 'OW?') {
-      compare('Recorded shift', '${row.plannedOn}–${row.plannedOff}', _span(booked));
-      compare('Worked times', '${row.workedOn}–${row.workedOff}', _span(duty));
-      comparisons.add((label: 'Additional worked time',
-          value: '${timesheetExtraMinutes(row)} min; OW code needs checking'));
-    }
-    if (row.type != 'OW?' && pay != null && pay.restDay != isRdw) {
+    if (pay != null && pay.restDay != isRdw) {
       notes.add('RDW classification differs');
       compare('Classification', isRdw ? 'Rest-day working' : 'Normal working',
           pay.restDay ? 'Rest-day working' : 'Normal working');
     }
-    if (row.type != 'OW?' && !isRdw && (pay == null || pay.overtime != overtime)) {
+    if (!isRdw && (pay == null || pay.overtime != overtime)) {
       notes.add('Overtime differs');
       compare('Overtime', '$overtime min overtime',
           pay == null ? 'No entry' : '${pay.overtime} min overtime');
     }
-    if (row.type != 'OW?' && duty != null && (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff)) {
+    if (duty != null && (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff)) {
       notes.add(duty.bookOn != row.workedOn && duty.bookOff == row.workedOff
           ? 'Book-on differs' : duty.bookOff != row.workedOff && duty.bookOn == row.workedOn
               ? 'Book-off differs' : 'Worked times differ');
       compare('Worked times', '${row.workedOn}–${row.workedOff}', _span(duty));
     }
-    if (row.type != 'OW?' && !isRdw && duty != null &&
-        ((confirmed?.on ?? booked?.bookOn) != row.plannedOn ||
-         (confirmed?.off ?? booked?.bookOff) != row.plannedOff)) {
+    if (!isRdw && duty != null &&
+        !timesheetOvertimeBookingMatches(duty, base, allocated,
+            rosteredOn: row.plannedOn, rosteredOff: row.plannedOff,
+            workedOn: row.workedOn, workedOff: row.workedOff,
+            expectedOvertime: overtime)) {
       notes.add('Booked times differ');
       compare('Booked times', '${row.plannedOn}–${row.plannedOff}',
           confirmed == null ? _span(booked) : '${confirmed.on}–${confirmed.off}');
@@ -835,10 +831,6 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             }
             final booking = allocated[row.date] ?? base[row.date];
             final duty = duties[row.date];
-            if (row.type == 'OW?') {
-              statuses[id] = 'OW attendance code — check original and payroll meaning';
-              continue;
-            }
             if (row.type == 'O?') {
               final confirmedBooking = confirmedPayrollBooking(duty);
               final spareMatches = duty != null && base[row.date]?.isSpare == true &&
@@ -868,12 +860,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                 differences.add('Worked times differ');
               }
               if (row.type == 'O') {
-                final confirmedBooking = confirmedPayrollBooking(duty);
-                if ((confirmedBooking?.on ?? booking?.bookOn) != row.plannedOn ||
-                    (confirmedBooking?.off ?? booking?.bookOff) != row.plannedOff) {
+                final payrollOvertime = _payrollOvertime(row, base[row.date]);
+                if (!timesheetOvertimeBookingMatches(duty, base[row.date], allocated[row.date],
+                    rosteredOn: row.plannedOn, rosteredOff: row.plannedOff,
+                    workedOn: row.workedOn, workedOff: row.workedOff,
+                    expectedOvertime: payrollOvertime)) {
                   differences.add('Booked times differ');
                 }
-                final payrollOvertime = _payrollOvertime(row, base[row.date]);
                 if (pay.overtime != payrollOvertime) {
                   differences.add('Overtime differs by ${(pay.overtime - payrollOvertime).abs()} min');
                 }
