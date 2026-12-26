@@ -975,7 +975,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           .toList();
       List<_OvertimeEntry> localFor(String date) =>
           pending.where((entry) => payDateKey(entry.duty.date) == date).toList();
-      final covered = <String>{..._payrollRows.map((row) => row.date), ..._unreadAttendanceDates, ..._matchedSpareDates, ..._matchedNormalDates, ..._unclearNormalDates};
+      // Ordinary-time snapshots are not payroll confirmations. Never hide an
+      // existing outstanding overtime or manager follow-up because of them.
+      final covered = <String>{..._payrollRows.map((row) => row.date), ..._unreadAttendanceDates, ..._matchedSpareDates};
       final unmatchedLocal = pending.where((entry) => !covered.contains(payDateKey(entry.duty.date)) &&
           (!widget.actionsOnly || entry.managerFollowUp)).toList();
       final needsAction = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.action).toList();
