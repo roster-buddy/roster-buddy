@@ -317,6 +317,60 @@ bool matchesExtendedSpareTimes(Duty duty, Duty? base, Duty? allocation,
   return !pay.restDay && !pay.sunday && pay.overtime > 0;
 }
 
+/// A Spare allocation can already include an approved overtime extension.
+/// In that case the payroll rostered column shows the shorter pre-extension
+/// clock, while the latest allocation and the worked column both show the
+/// full turn. Treat it as matching only if the start, worked clocks and
+/// independently calculated overtime all agree. Explicit personal payroll
+/// corrections remain authoritative.
+bool timesheetOvertimeBookingMatches(Duty duty, Duty? base, Duty? allocation, {
+  required String rosteredOn, required String rosteredOff,
+  required String workedOn, required String workedOff,
+  required int expectedOvertime,
+}) {
+  final booked = allocation ?? base;
+  final confirmed = confirmedPayrollBooking(duty);
+  if ((confirmed?.on ?? booked?.bookOn) == rosteredOn &&
+      (confirmed?.off ?? booked?.bookOff) == rosteredOff) return true;
+  if (confirmed != null || booked == null || expectedOvertime <= 0 ||
+      booked.bookOn != rosteredOn || booked.bookOn != workedOn ||
+      booked.bookOff != workedOff ||
+      !matchesExtendedSpareTimes(duty, base, allocation,
+          payrollOn: workedOn, payrollOff: workedOff)) return false;
+  final start = _timeMinutes(rosteredOn);
+  final end = _timeMinutes(rosteredOff);
+  final workedEnd = _timeMinutes(workedOff);
+  if (start == null || end == null || workedEnd == null) return false;
+  final rostered = (end - start + 1440) % 1440;
+  final worked = (workedEnd - start + 1440) % 1440;
+  return rostered > 0 && worked > rostered &&
+      measurePayTurn(duty, base, allocation).overtime == expectedOvertime;
+}
+
+/// The same comparison used by the timesheet review, without changing pay
+/// or the user's recorded duty.
+List<String> timesheetAttendanceDifferences(Duty? duty, Duty? base, Duty? allocation, {
+  required bool isRdw,
+  required String rosteredOn, required String rosteredOff,
+  required String workedOn, required String workedOff,
+  required int expectedOvertime,
+}) {
+  if (duty == null) return ['No Roster Buddy entry'];
+  final pay = measurePayTurn(duty, base, allocation);
+  return [
+    if (pay.restDay != isRdw) 'Rest-day working classification differs',
+    if (duty.bookOn != workedOn || duty.bookOff != workedOff) 'Worked times differ',
+    if (!isRdw) ...[
+      if (!timesheetOvertimeBookingMatches(duty, base, allocation,
+          rosteredOn: rosteredOn, rosteredOff: rosteredOff,
+          workedOn: workedOn, workedOff: workedOff,
+          expectedOvertime: expectedOvertime)) 'Booked times differ',
+      if (pay.overtime != expectedOvertime)
+        'Overtime differs by ${(pay.overtime - expectedOvertime).abs()} min',
+    ],
+  ];
+}
+
 PayTurn calculatePayTurn(Duty duty, Duty? base, Duty? allocation, PayRates rates) {
   final (:baseline, :allocated, :actual, :restDay, :sunday, :overtime) =
       measurePayTurn(duty, base, allocation);

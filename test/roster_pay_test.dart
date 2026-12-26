@@ -129,6 +129,44 @@ void main() {
         payrollOn: '13:37', payrollOff: '21:00'), isFalse);
   });
 
+  test('already allocated Spare extension matches explicit payroll overtime across midnight', () {
+    final day = DateTime(2026, 12, 17);
+    final base = duty(day, '15:00', '23:45', turn: 'Spare',
+        source: RosterSource.baseRoster);
+    final allocation = duty(day, '16:05', '00:56', turn: '213',
+        source: RosterSource.fortyEightHour);
+    bool matches(Duty recorded, Duty? original, Duty? booked,
+        {String on = '16:05', String off = '00:50', int overtime = 6}) =>
+        timesheetOvertimeBookingMatches(recorded, original, booked,
+            rosteredOn: on, rosteredOff: off, workedOn: '16:05',
+            workedOff: '00:56', expectedOvertime: overtime);
+    expect(measurePayTurn(allocation, base, allocation).overtime, 6);
+    expect(matches(allocation, base, allocation), isTrue);
+    List<String> differences(Duty recorded, Duty? original, Duty? booked,
+        {int overtime = 6}) => timesheetAttendanceDifferences(recorded, original, booked,
+            isRdw: false, rosteredOn: '16:05', rosteredOff: '00:50',
+            workedOn: '16:05', workedOff: '00:56', expectedOvertime: overtime);
+    expect(differences(allocation, base, allocation), isEmpty);
+    expect(differences(allocation, base, allocation, overtime: 7), isNotEmpty);
+    expect(differences(allocation.copyWith(bookOff: '00:57'), base, allocation),
+        contains('Worked times differ'));
+    final monday = DateTime(2026, 12, 14);
+    final mondayBase = duty(monday, '05:04', '13:54', turn: '205',
+        source: RosterSource.baseRoster);
+    final mondayWorked = mondayBase.copyWith(bookOff: '14:54');
+    expect(timesheetAttendanceDifferences(mondayWorked, mondayBase, mondayBase,
+        isRdw: false, rosteredOn: '05:04', rosteredOff: '13:54',
+        workedOn: '05:04', workedOff: '14:54', expectedOvertime: 60), isEmpty);
+    expect(matches(allocation, base, allocation, overtime: 7), isFalse);
+    expect(matches(allocation, base, allocation, on: '16:04'), isFalse);
+    expect(matches(allocation.copyWith(bookOff: '00:57'), base, allocation), isFalse);
+    expect(matches(allocation, base.copyWith(turnNumber: '213'), allocation), isFalse);
+    final confirmed = allocation.copyWith(remarks:
+        withConfirmedPayrollAttendance('', 'O', plannedOn: '16:05', plannedOff: '00:49'));
+    expect(matches(confirmed, base, allocation), isFalse);
+    expect(matches(allocation, base, allocation.copyWith(bookOff: '00:50')), isTrue);
+  });
+
   test('Home rollover timer stays below browser delay limits after payday', () {
     final now = DateTime(2026, 12, 5, 9, 38);
     final period = PayPeriod.shownOnHome(now);

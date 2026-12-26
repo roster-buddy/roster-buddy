@@ -120,9 +120,9 @@ Sunday 20/12/26 14:00 22:00 08.00 15:00 23:00 08.00 O 15:00 23:30 08.50
     expect(tuesday.type, 'RW');
     expect(timesheetDuration(tuesday.workedOn, tuesday.workedOff), 482);
     final monday = rows.firstWhere((r) => r.date == '2026-12-14');
-    expect(monday.type, 'OW?');
+    expect(monday.type, 'O');
     expect(timesheetExtraMinutes(monday), 60);
-    expect(timesheetOvertimeRows(text).length, 2);
+    expect(timesheetOvertimeRows(text).length, 3);
     expect(rows.any((r) => r.date == '2026-12-19'), isFalse);
     final booked = {for (final r in timesheetPlannedRows(text)) r.date: r};
     expect(booked['2026-12-19']!.on, '16:19');
@@ -141,23 +141,35 @@ Sunday 20/12/26 14:00 22:00 08.00 15:00 23:00 08.00 O 15:00 23:30 08.50
       cell('16:05 00:50 08.75', 155, 20, 75),
       cell('O', 260, 20), cell('16:05', 300, 20),
       cell('00:56', 350, 20), cell('08.85', 400, 20),
+      cell('Monday 14/12/26 00:00 00:00 00.00', 0, 30, 150),
+      cell('05:04 13:54 08.83', 155, 30, 75),
+      cell('OW', 260, 30), cell('05:04', 300, 30),
+      cell('14:54', 350, 30), cell('09.83', 400, 30),
       cell('Saturday 19/12/26 00:00 00:00 00.00', 0, 40, 150),
       cell('16:19 01:04 08.75', 155, 40, 75),
     ]);
-    final attendance = timesheetColumnAttendanceRows(page).single;
-    expect(timesheetExtraMinutes(attendance), 6);
+    final attendance = timesheetColumnAttendanceRows(page).toList();
+    expect(attendance.length, 2);
+    expect(timesheetExtraMinutes(attendance.first), 6);
+    expect(attendance.last.type, 'O');
+    expect(timesheetExtraMinutes(attendance.last), 60);
     final rostered = timesheetColumnRosteredRows(page).toList();
     expect(rostered.last, (date: '2026-12-19', on: '16:19',
         off: '01:04', attendanceEmpty: true));
   });
 
-  test('explicit conflicting attendance codes are retained for review', () {
+  test('OW and legacy saved OW? normalize to O; conflicting codes remain distinct', () {
     final row = timesheetAttendanceRows(
         'Thursday 17/12/26 16:05 00:50 08.75 O 16:05 00:56 08.85').single;
     final uncertain = (date: row.date, plannedOn: row.plannedOn,
       plannedOff: row.plannedOff, workedOn: row.workedOn, workedOff: row.workedOff,
       type: 'OW?');
-    expect(mergeTimesheetRows([row, uncertain]).length, 2);
+    expect(mergeTimesheetRows([row, uncertain]).single.type, 'O');
+    expect(mergeTimesheetRows([uncertain]).single.type, 'O');
+    final rw = (date: row.date, plannedOn: row.plannedOn,
+      plannedOff: row.plannedOff, workedOn: row.workedOn, workedOff: row.workedOff,
+      type: 'RW');
+    expect(mergeTimesheetRows([row, rw]).length, 2);
   });
 
   test('Tuesday follows the date, including when the date is Tuesday', () {
