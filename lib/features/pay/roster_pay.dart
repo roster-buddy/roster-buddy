@@ -347,6 +347,30 @@ bool timesheetOvertimeBookingMatches(Duty duty, Duty? base, Duty? allocation, {
       measurePayTurn(duty, base, allocation).overtime == expectedOvertime;
 }
 
+/// The same comparison used by the timesheet review, without changing pay
+/// or the user's recorded duty.
+List<String> timesheetAttendanceDifferences(Duty? duty, Duty? base, Duty? allocation, {
+  required bool isRdw,
+  required String rosteredOn, required String rosteredOff,
+  required String workedOn, required String workedOff,
+  required int expectedOvertime,
+}) {
+  if (duty == null) return ['No Roster Buddy entry'];
+  final pay = measurePayTurn(duty, base, allocation);
+  return [
+    if (pay.restDay != isRdw) 'Rest-day working classification differs',
+    if (duty.bookOn != workedOn || duty.bookOff != workedOff) 'Worked times differ',
+    if (!isRdw) ...[
+      if (!timesheetOvertimeBookingMatches(duty, base, allocation,
+          rosteredOn: rosteredOn, rosteredOff: rosteredOff,
+          workedOn: workedOn, workedOff: workedOff,
+          expectedOvertime: expectedOvertime)) 'Booked times differ',
+      if (pay.overtime != expectedOvertime)
+        'Overtime differs by ${(pay.overtime - expectedOvertime).abs()} min',
+    ],
+  ];
+}
+
 PayTurn calculatePayTurn(Duty duty, Duty? base, Duty? allocation, PayRates rates) {
   final (:baseline, :allocated, :actual, :restDay, :sunday, :overtime) =
       measurePayTurn(duty, base, allocation);
