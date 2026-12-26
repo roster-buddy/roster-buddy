@@ -6,7 +6,7 @@ on:
     paths:
       - 'lib/core/**'
       - 'lib/features/authentication/home_screen.dart'
-      - 'lib/features/pay/roster_pay.dart'
+      - 'lib/features/pay/**'
       - 'lib/features/smart_scan/**'
       - 'test/**'
       - '.github/workflows/check-roster-corrections.yml'
@@ -44,3 +44,11 @@ jobs:
           test/core/widgets/roster_navigation_test.dart
           test/core/services/roster_update_service_test.dart
           test/roster_pay_test.dart
+          test/timesheet_overtime_rows_test.dart
+          test/features/pay/timesheet_review_layout_test.dart
+      - name: Analyze changed timesheet code
+        run: >-
+          flutter analyze
+          lib/features/pay/timesheet_overtime_rows.dart
+          lib/features/pay/timesheet_review_layout.dart
+          lib/features/pay/overtime_timesheet_section.dart
