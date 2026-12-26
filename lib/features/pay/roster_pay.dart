@@ -351,6 +351,7 @@ bool timesheetOvertimeBookingMatches(Duty duty, Duty? base, Duty? allocation, {
 /// or the user's recorded duty.
 List<String> timesheetAttendanceDifferences(Duty? duty, Duty? base, Duty? allocation, {
   required bool isRdw,
+  bool additionalOvertime = false,
   required String rosteredOn, required String rosteredOff,
   required String workedOn, required String workedOff,
   required int expectedOvertime,
@@ -360,7 +361,7 @@ List<String> timesheetAttendanceDifferences(Duty? duty, Duty? base, Duty? alloca
   return [
     if (pay.restDay != isRdw) 'Rest-day working classification differs',
     if (duty.bookOn != workedOn || duty.bookOff != workedOff) 'Worked times differ',
-    if (!isRdw) ...[
+    if (!isRdw || additionalOvertime) ...[
       if (!timesheetOvertimeBookingMatches(duty, base, allocation,
           rosteredOn: rosteredOn, rosteredOff: rosteredOff,
           workedOn: workedOn, workedOff: workedOff,
@@ -369,6 +370,39 @@ List<String> timesheetAttendanceDifferences(Duty? duty, Duty? base, Duty? alloca
         'Overtime differs by ${(pay.overtime - expectedOvertime).abs()} min',
     ],
   ];
+}
+
+/// OW may indicate rest-day working with additional overtime. Match it
+/// only where the existing roster independently confirms RDW. Do not
+/// reinterpret an uncorroborated code or overwrite a classified rest day.
+({List<String> differences, String? awaiting}) timesheetAttendanceReview(
+    Duty? duty, Duty? base, Duty? allocation, {
+  required String code,
+  required String rosteredOn, required String rosteredOff,
+  required String workedOn, required String workedOff,
+  required int expectedOvertime,
+}) {
+  final rdw = duty != null && measurePayTurn(duty, base, allocation).restDay;
+  if (code == 'OW' && !rdw) {
+    return (differences: <String>[],
+        awaiting: 'OW attendance — check original and rest-day working');
+  }
+  // A previous release normalized OW to O in saved evidence. Never let an
+  // O entry reclassify an existing RDW; the original sheet can distinguish it.
+  if (code == 'O' && rdw) {
+    return (differences: timesheetAttendanceDifferences(duty, base, allocation,
+        isRdw: true, additionalOvertime: true,
+        rosteredOn: rosteredOn, rosteredOff: rosteredOff,
+        workedOn: workedOn, workedOff: workedOff,
+        expectedOvertime: expectedOvertime),
+        awaiting: 'O on a rest day — recheck original for OW');
+  }
+  return (differences: timesheetAttendanceDifferences(duty, base, allocation,
+      isRdw: code == 'RW' || code == 'OW',
+      additionalOvertime: code == 'OW',
+      rosteredOn: rosteredOn, rosteredOff: rosteredOff,
+      workedOn: workedOn, workedOff: workedOff,
+      expectedOvertime: expectedOvertime), awaiting: null);
 }
 
 PayTurn calculatePayTurn(Duty duty, Duty? base, Duty? allocation, PayRates rates) {

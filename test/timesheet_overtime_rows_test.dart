@@ -120,7 +120,7 @@ Sunday 20/12/26 14:00 22:00 08.00 15:00 23:00 08.00 O 15:00 23:30 08.50
     expect(tuesday.type, 'RW');
     expect(timesheetDuration(tuesday.workedOn, tuesday.workedOff), 482);
     final monday = rows.firstWhere((r) => r.date == '2026-12-14');
-    expect(monday.type, 'O');
+    expect(monday.type, 'OW');
     expect(timesheetExtraMinutes(monday), 60);
     expect(timesheetOvertimeRows(text).length, 3);
     expect(rows.any((r) => r.date == '2026-12-19'), isFalse);
@@ -151,21 +151,21 @@ Sunday 20/12/26 14:00 22:00 08.00 15:00 23:00 08.00 O 15:00 23:30 08.50
     final attendance = timesheetColumnAttendanceRows(page).toList();
     expect(attendance.length, 2);
     expect(timesheetExtraMinutes(attendance.first), 6);
-    expect(attendance.last.type, 'O');
+    expect(attendance.last.type, 'OW');
     expect(timesheetExtraMinutes(attendance.last), 60);
     final rostered = timesheetColumnRosteredRows(page).toList();
     expect(rostered.last, (date: '2026-12-19', on: '16:19',
         off: '01:04', attendanceEmpty: true));
   });
 
-  test('OW and legacy saved OW? normalize to O; conflicting codes remain distinct', () {
+  test('OW stays distinct from O; legacy saved OW? keeps code', () {
     final row = timesheetAttendanceRows(
         'Thursday 17/12/26 16:05 00:50 08.75 O 16:05 00:56 08.85').single;
     final uncertain = (date: row.date, plannedOn: row.plannedOn,
       plannedOff: row.plannedOff, workedOn: row.workedOn, workedOff: row.workedOff,
       type: 'OW?');
-    expect(mergeTimesheetRows([row, uncertain]).single.type, 'O');
-    expect(mergeTimesheetRows([uncertain]).single.type, 'O');
+    expect(mergeTimesheetRows([row, uncertain]).length, 2);
+    expect(mergeTimesheetRows([uncertain]).single.type, 'OW');
     final rw = (date: row.date, plannedOn: row.plannedOn,
       plannedOff: row.plannedOff, workedOn: row.workedOn, workedOff: row.workedOff,
       type: 'RW');

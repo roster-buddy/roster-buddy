@@ -167,6 +167,30 @@ void main() {
     expect(matches(allocation, base, allocation.copyWith(bookOff: '00:50')), isTrue);
   });
 
+  test('OW corroborated by RDW matches the extra hour without removing RDW', () {
+    final day = DateTime(2026, 12, 14);
+    final rest = Duty(date: day, source: RosterSource.baseRoster,
+        dutyType: DutyType.restDay);
+    final booked = duty(day, '05:04', '13:54', turn: '205',
+        source: RosterSource.sevenDay);
+    final worked = booked.copyWith(bookOff: '14:54');
+    final pay = measurePayTurn(worked, rest, booked);
+    expect(pay.restDay, isTrue);
+    expect(pay.overtime, 60);
+    review(Duty recorded, Duty? base, {String code = 'OW', int overtime = 60}) =>
+        timesheetAttendanceReview(recorded, base, booked,
+            code: code, rosteredOn: '05:04', rosteredOff: '13:54',
+            workedOn: '05:04', workedOff: '14:54', expectedOvertime: overtime);
+    expect(review(worked, rest).differences, isEmpty);
+    expect(review(worked, rest).awaiting, isNull);
+    expect(review(worked, rest, overtime: 61).differences, isNotEmpty);
+    expect(review(worked.copyWith(bookOff: '14:55'), rest).differences,
+        contains('Worked times differ'));
+    expect(review(worked, booked).awaiting, isNotNull);
+    expect(review(worked, rest, code: 'O').awaiting, isNotNull);
+    expect(review(worked, rest, code: 'O').differences, isEmpty);
+  });
+
   test('Home rollover timer stays below browser delay limits after payday', () {
     final now = DateTime(2026, 12, 5, 9, 38);
     final period = PayPeriod.shownOnHome(now);
