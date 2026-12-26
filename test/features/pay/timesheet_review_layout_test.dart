@@ -24,7 +24,7 @@ void main() {
     expect(timesheetReviewGroup('Worked times updated — booking or pay difference remains', discrepancy: true, rosterChecked: true), TimesheetReviewGroup.action);
   });
 
-  testWidgets('compact card keeps correction visible and expands full details', (tester) async {
+  testWidgets('red card keeps correction and full explanation visible', (tester) async {
     var updates = 0;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: TimesheetReviewCard(
       date: DateTime(2026, 11, 20),
@@ -36,12 +36,36 @@ void main() {
       onUpdate: () => updates++,
     ))));
     expect(find.text('13:16'), findsOneWidget);
-    expect(find.text('Original roster booking'), findsNothing);
+    expect(find.text('Original roster booking'), findsOneWidget);
     await tester.tap(find.byType(Checkbox));
     expect(updates, 1);
-    await tester.tap(find.text('Full shift details'));
+  });
+
+  testWidgets('green daily summary shows details only when tapped', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: TimesheetReviewCard(
+      date: DateTime(2026, 12, 17),
+      status: '6 min overtime matches',
+      group: TimesheetReviewGroup.resolved,
+      comparisons: const [],
+      details: const [Text('Rostered 16:05–00:50'), Text('Worked 16:05–00:56')],
+    ))));
+    expect(find.text('6 min overtime matches'), findsOneWidget);
+    expect(find.text('Rostered 16:05–00:50'), findsNothing);
+    await tester.tap(find.text('6 min overtime matches'));
     await tester.pumpAndSettle();
-    expect(find.text('Original roster booking'), findsOneWidget);
+    expect(find.text('Rostered 16:05–00:50'), findsOneWidget);
+  });
+
+  testWidgets('yellow card shows uncertainty without expanding', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: TimesheetReviewCard(
+      date: DateTime(2026, 12, 14),
+      status: 'OW code needs checking',
+      group: TimesheetReviewGroup.awaiting,
+      comparisons: const [(label: 'Additional worked time', value: '60 min')],
+      details: const [Text('Pay classification not verified')],
+    ))));
+    expect(find.text('60 min'), findsOneWidget);
+    expect(find.text('Pay classification not verified'), findsOneWidget);
   });
 
   testWidgets('awaiting section starts collapsed', (tester) async {
