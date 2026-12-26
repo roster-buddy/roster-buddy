@@ -81,22 +81,41 @@ class TimesheetReviewCard extends StatelessWidget {
     final color = _groupColor(context, group);
     const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     final theme = Theme.of(context);
+    final dateLabel = '${weekdays[date.weekday - 1]} ${displayDate(date)}';
+    final shape = RoundedRectangleBorder(
+      side: BorderSide(color: color.withValues(alpha: 0.65)),
+      borderRadius: BorderRadius.circular(12),
+    );
+    if (group == TimesheetReviewGroup.resolved && updateLabel == null && !updating) {
+      // A matched day needs only its date and outcome until expanded.
+      return Card(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        elevation: 0,
+        shape: shape,
+        child: ExpansionTile(
+          dense: true,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          leading: Icon(_groupIcon(group), color: color, size: 22),
+          title: Text(dateLabel, style: const TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Text(status, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: details,
+        ),
+      );
+    }
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       elevation: 0,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(12),
-      ),
+      shape: shape,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(_groupIcon(group), color: color, size: 22),
             const SizedBox(width: 8),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${weekdays[date.weekday - 1]} ${displayDate(date)}',
-                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              Text(dateLabel, style: const TextStyle(fontWeight: FontWeight.w800)),
               Text(status, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
             ])),
           ]),
@@ -126,15 +145,11 @@ class TimesheetReviewCard extends StatelessWidget {
               onChanged: updating || onUpdate == null ? null :
                   (checked) { if (checked == true) onUpdate!(); },
             ),
-          ExpansionTile(
-            dense: true,
-            tilePadding: EdgeInsets.zero,
-            title: const Text('Full shift details'),
-            children: [
-              Padding(padding: const EdgeInsets.only(bottom: 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: details)),
-            ],
-          ),
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Divider(),
+            ...details,
+          ],
         ]),
       ),
     );

@@ -63,6 +63,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   bool _rosterChecked = false;
   List<String> _unreadAttendanceDates = [];
   List<String> _matchedSpareDates = [];
+  List<String> _matchedNormalDates = [];
+  List<String> _unclearNormalDates = [];
   Map<String, ({String on, String off})> _readPlanned = {};
 
   Widget _matchedSpareCard(String date) {
@@ -80,6 +82,29 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         Text('Roster Buddy: ${_span(duty)}'),
         Text('Spare overtime: ${pay.overtime} min'),
         const Text('Shift times match. A separate O code is not required for extended Spare allocations. Payment has not been verified.'),
+      ],
+    );
+  }
+
+  Widget _normalDayCard(String date, {required bool matched}) {
+    final rostered = _readPlanned[date];
+    final duty = _scanDuties[date];
+    final times = rostered == null ? 'Unclear scan' :
+        '${rostered.on}–${rostered.off}';
+    return TimesheetReviewCard(
+      key: ValueKey('normal-$date'),
+      date: DateTime.parse(date),
+      status: matched ? 'Shift times match' : 'Rostered times need checking',
+      group: matched ? TimesheetReviewGroup.resolved : TimesheetReviewGroup.awaiting,
+      comparisons: matched ? const [] : [
+        (label: 'Timesheet', value: times),
+        (label: 'Roster Buddy', value: _span(duty)),
+      ],
+      details: [
+        Text('Timesheet rostered: $times'),
+        Text('Roster Buddy: ${_span(duty)}'),
+        Text(matched ? 'Shift times match; payroll payment has not been verified.'
+            : 'Check the original sheet and roster. No payroll discrepancy has been established.'),
       ],
     );
   }
@@ -163,10 +188,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           timesheetDuration(row.workedOn, row.workedOff));
 
   String _payrollText(TimesheetAttendanceRow row) =>
-      'Planned: ${row.type == 'RW' ? 'Rest day (00:00–00:00)' : '${row.plannedOn}–${row.plannedOff}'}\n'
+      'Rostered: ${row.type == 'RW' ? 'Rest day (00:00–00:00)' : '${row.plannedOn}–${row.plannedOff}'}\n'
       'Worked: ${row.workedOn}–${row.workedOff}\n'
-      '${row.type == 'RW' ? 'Rest-day working: Yes' : 'Overtime on sheet: ${timesheetExtraMinutes(row)} min'}'
-      '${row.type != 'RW' && _payrollOvertime(row, _scanBase[row.date]) != timesheetExtraMinutes(row) ? '\nTotal including Spare allocation: ${_payrollOvertime(row, _scanBase[row.date])} min' : ''}';
+      '${row.type == 'RW' ? 'Attendance: RW — rest-day working' : row.type == 'OW?' ? 'Attendance: OW — meaning not confirmed; worked duration exceeds rostered by ${timesheetExtraMinutes(row)} min' : 'Attendance: ${row.type} · Overtime on sheet: ${timesheetExtraMinutes(row)} min'}'
+      '${row.type != 'RW' && row.type != 'OW?' && _payrollOvertime(row, _scanBase[row.date]) != timesheetExtraMinutes(row) ? '\nTotal including Spare allocation: ${_payrollOvertime(row, _scanBase[row.date])} min' : ''}';
 
   String _rosterText(String date) {
     if (!_rosterChecked) return 'Roster lookup unavailable';
@@ -219,7 +244,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   bool _canUpdate(TimesheetAttendanceRow row) {
     final duty = _scanDuties[row.date];
-    if (!_rosterChecked ||
+    if (row.type == 'OW?' || !_rosterChecked ||
         (!_discrepancies.contains(_rowId(row)) &&
             !(row.type == 'O?' && _payrollStatuses[_rowId(row)] == 'Overtime code unclear — check original')) ||
         _payrollRows.where((other) => other.date == row.date).length != 1 ||
@@ -341,23 +366,29 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       comparisons.add((label: 'Roster Buddy', value: app));
     }
 
-    if (pay != null && pay.restDay != isRdw) {
+    if (row.type == 'OW?') {
+      compare('Recorded shift', '${row.plannedOn}–${row.plannedOff}', _span(booked));
+      compare('Worked times', '${row.workedOn}–${row.workedOff}', _span(duty));
+      comparisons.add((label: 'Additional worked time',
+          value: '${timesheetExtraMinutes(row)} min; OW code needs checking'));
+    }
+    if (row.type != 'OW?' && pay != null && pay.restDay != isRdw) {
       notes.add('RDW classification differs');
       compare('Classification', isRdw ? 'Rest-day working' : 'Normal working',
           pay.restDay ? 'Rest-day working' : 'Normal working');
     }
-    if (!isRdw && (pay == null || pay.overtime != overtime)) {
+    if (row.type != 'OW?' && !isRdw && (pay == null || pay.overtime != overtime)) {
       notes.add('Overtime differs');
       compare('Overtime', '$overtime min overtime',
           pay == null ? 'No entry' : '${pay.overtime} min overtime');
     }
-    if (duty != null && (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff)) {
+    if (row.type != 'OW?' && duty != null && (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff)) {
       notes.add(duty.bookOn != row.workedOn && duty.bookOff == row.workedOff
           ? 'Book-on differs' : duty.bookOff != row.workedOff && duty.bookOn == row.workedOn
               ? 'Book-off differs' : 'Worked times differ');
       compare('Worked times', '${row.workedOn}–${row.workedOff}', _span(duty));
     }
-    if (!isRdw && duty != null &&
+    if (row.type != 'OW?' && !isRdw && duty != null &&
         ((confirmed?.on ?? booked?.bookOn) != row.plannedOn ||
          (confirmed?.off ?? booked?.bookOff) != row.plannedOff)) {
       notes.add('Booked times differ');
@@ -433,6 +464,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           _discrepancies.clear();
           _unreadAttendanceDates = [];
           _matchedSpareDates = [];
+          _matchedNormalDates = [];
+          _unclearNormalDates = [];
           _checkedScan = false;
         });
         return;
@@ -670,8 +703,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   Future<void> _confirmPages(List<SmartScanResult> pages,
       List<_OvertimeEntry> pending) async {
-      final rows = mergeTimesheetRows(<TimesheetAttendanceRow>{
+      final positionedRostered = [
+        for (final page in pages) ...timesheetColumnRosteredRows(page),
+      ];
+      final positionedAttendance = [
         for (final page in pages) ...timesheetColumnAttendanceRows(page),
+      ];
+      final rows = mergeTimesheetRows(<TimesheetAttendanceRow>{
+        ...positionedAttendance,
         for (final page in pages) ...timesheetAttendanceRows(page.fullText),
         for (final page in pages)
           ...timesheetAttendanceRows(SmartScanPageTextReconstructor.reconstruct(page)),
@@ -681,13 +720,25 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         for (final page in pages)
           for (final reading in page.additionalReadings)
             ...timesheetAttendanceRows(reading),
-      });
+      }.where((row) {
+        // A flattened missing-code pair can be the middle rostered columns.
+        // Only discard that inference if geometry places those exact times
+        // in the middle, with no attendance cells or positional attendance.
+        if (row.type != 'O?' || positionedAttendance.any((r) => r.date == row.date)) return true;
+        return !positionedRostered.any((r) => r.date == row.date &&
+            r.attendanceEmpty && r.on == row.workedOn && r.off == row.workedOff);
+      }));
       final plannedReadings = <String, Set<({String on, String off})>>{};
+      for (final item in positionedRostered) {
+        plannedReadings.putIfAbsent(item.date, () => {}).add((on: item.on, off: item.off));
+      }
+      final positionedDates = plannedReadings.keys.toSet();
       for (final page in pages) {
         for (final reading in [page.fullText, timesheetGeometryText(page),
           SmartScanPageTextReconstructor.reconstruct(page), page.alternateText,
           ...page.additionalReadings]) {
           for (final item in timesheetPlannedRows(reading)) {
+            if (positionedDates.contains(item.date)) continue;
             plannedReadings.putIfAbsent(item.date, () => {}).add((on: item.on, off: item.off));
           }
         }
@@ -720,13 +771,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final rows = mergeTimesheetRows(evidence.values.expand((day) => day.rows));
       final plannedReadings = {for (final entry in evidence.entries)
         entry.key: entry.value.planned};
-      final overtime = rows.where((row) => row.type != 'RW').toList();
+      final overtime = rows.where((row) => row.type == 'O' || row.type == 'O?').toList();
       final restDays = rows.where((row) => row.type == 'RW').toList();
       final statuses = <String, String>{};
       var matched = 0;
       final dates = evidence.keys.toList()..sort();
       final unreadAttendanceDates = <String>[];
       final matchedSpareDates = <String>[];
+      final matchedNormalDates = <String>[];
+      final unclearNormalDates = <String>[];
       Map<String, Duty> base = {};
       Map<String, Duty> allocated = {};
       Map<String, Duty> duties = {};
@@ -744,8 +797,12 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           rosterChecked = true;
           for (final date in dates) {
             final duty = duties[date];
-            if (duty == null || !dutyFinishedAt(duty, DateTime.now()) ||
-                rows.any((row) => row.date == date)) continue;
+            if (rows.any((row) => row.date == date)) continue;
+            if (duty == null) {
+              unclearNormalDates.add(date);
+              continue;
+            }
+            if (!dutyFinishedAt(duty, DateTime.now())) continue;
             final pay = measurePayTurn(duty, base[date], allocated[date]);
             final readings = plannedReadings[date];
             if (readings != null && readings.length == 1 &&
@@ -754,10 +811,22 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               matchedSpareDates.add(date);
               continue;
             }
-            if (pay.restDay || pay.overtime > 0) unreadAttendanceDates.add(date);
+            if (pay.restDay || pay.overtime > 0) {
+              unreadAttendanceDates.add(date);
+            } else if (readings != null && readings.length == 1 &&
+                ((duty.dutyType.countsAsWorking && duty.hasTimes &&
+                readings.single.on == duty.bookOn && readings.single.off == duty.bookOff) ||
+                (duty.dutyType == DutyType.restDay &&
+                readings.single.on == '00:00' && readings.single.off == '00:00'))) {
+              matchedNormalDates.add(date);
+            } else {
+              unclearNormalDates.add(date);
+            }
           }
           unreadAttendanceDates.sort((a, b) => b.compareTo(a));
           matchedSpareDates.sort((a, b) => b.compareTo(a));
+          matchedNormalDates.sort((a, b) => b.compareTo(a));
+          unclearNormalDates.sort((a, b) => b.compareTo(a));
           for (final row in rows) {
             final id = _rowId(row);
             if (rows.where((other) => other.date == row.date).length > 1) {
@@ -766,6 +835,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             }
             final booking = allocated[row.date] ?? base[row.date];
             final duty = duties[row.date];
+            if (row.type == 'OW?') {
+              statuses[id] = 'OW attendance code — check original and payroll meaning';
+              continue;
+            }
             if (row.type == 'O?') {
               final confirmedBooking = confirmedPayrollBooking(duty);
               final spareMatches = duty != null && base[row.date]?.isSpare == true &&
@@ -818,6 +891,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           discrepancies.clear();
           unreadAttendanceDates.clear();
           matchedSpareDates.clear();
+          matchedNormalDates.clear();
+          unclearNormalDates.clear();
         }
       }
       if (rosterChecked) {
@@ -840,11 +915,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           }
         }
       }
-      final summary = rows.isEmpty && matchedSpareDates.isEmpty
+      final summary = rows.isEmpty && matchedSpareDates.isEmpty && matchedNormalDates.isEmpty
           ? 'No overtime or rest-day working rows could be read. Check the original or upload a clearer scan; this does not mean there is no overtime.'
           : '${overtime.length} overtime and ${restDays.length} rest-day working rows found. '
             '${discrepancies.length} discrepancies. $matched overtime confirmed automatically.'
             '${matchedSpareDates.isEmpty ? '' : ' ${matchedSpareDates.length} extended Spare shifts match.'}'
+            '${matchedNormalDates.isEmpty ? '' : ' ${matchedNormalDates.length} normal rostered dates match.'}'
+            '${unclearNormalDates.isEmpty ? '' : ' ${unclearNormalDates.length} other dates need checking.'}'
             '${unreadAttendanceDates.isEmpty ? '' : ' ${unreadAttendanceDates.length} dates need original-sheet verification.'}'
             '${rosterChecked ? '' : ' Roster lookup unavailable.'}';
       if (mounted) setState(() {
@@ -863,6 +940,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         _rosterChecked = rosterChecked;
         _unreadAttendanceDates = unreadAttendanceDates;
         _matchedSpareDates = matchedSpareDates;
+        _matchedNormalDates = matchedNormalDates;
+        _unclearNormalDates = unclearNormalDates;
         _readPlanned = {for (final item in plannedReadings.entries)
           if (item.value.length == 1) item.key: item.value.single};
         _discrepancies..clear()..addAll(discrepancies);
@@ -870,6 +949,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       if (rosterChecked) {
         final outstanding = <String>{
           ...unreadAttendanceDates,
+          ...unclearNormalDates,
           for (final row in rows)
             if (timesheetReviewGroup(statuses[_rowId(row)],
                 discrepancy: discrepancies.contains(_rowId(row)),
@@ -895,7 +975,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           .toList();
       List<_OvertimeEntry> localFor(String date) =>
           pending.where((entry) => payDateKey(entry.duty.date) == date).toList();
-      final covered = <String>{..._payrollRows.map((row) => row.date), ..._unreadAttendanceDates, ..._matchedSpareDates};
+      final covered = <String>{..._payrollRows.map((row) => row.date), ..._unreadAttendanceDates, ..._matchedSpareDates, ..._matchedNormalDates, ..._unclearNormalDates};
       final unmatchedLocal = pending.where((entry) => !covered.contains(payDateKey(entry.duty.date)) &&
           (!widget.actionsOnly || entry.managerFollowUp)).toList();
       final needsAction = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.action).toList();
@@ -970,11 +1050,15 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               key: const ValueKey('awaiting'),
               group: TimesheetReviewGroup.awaiting,
               title: 'Awaiting payroll confirmation',
-              count: awaiting.length + _unreadAttendanceDates.length + unmatchedLocal.length,
+              count: awaiting.length + _unreadAttendanceDates.length +
+                   (widget.actionsOnly ? 0 : _unclearNormalDates.length) + unmatchedLocal.length,
+              initiallyExpanded: true,
               emptyMessage: 'Nothing awaiting confirmation.',
               children: [
                 for (final row in awaiting) _comparisonCard(row, localFor(row.date)),
                 for (final date in _unreadAttendanceDates) _unreadAttendanceCard(date, localFor(date)),
+                if (!widget.actionsOnly)
+                  for (final date in _unclearNormalDates) _normalDayCard(date, matched: false),
                 for (final entry in unmatchedLocal)
                   TimesheetReviewCard(
                     key: ValueKey('local-${payDateKey(entry.duty.date)}'),
@@ -993,11 +1077,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               key: const ValueKey('resolved'),
               group: TimesheetReviewGroup.resolved,
               title: 'Confirmed and resolved',
-              count: resolved.length + _matchedSpareDates.length,
+              count: resolved.length + _matchedSpareDates.length + _matchedNormalDates.length,
+              initiallyExpanded: true,
               emptyMessage: 'No confirmed entries yet.',
               children: [
                 for (final row in resolved) _comparisonCard(row, localFor(row.date)),
                 for (final date in _matchedSpareDates) _matchedSpareCard(date),
+                for (final date in _matchedNormalDates) _normalDayCard(date, matched: true),
               ],
             ),
             if (_discrepancies.isNotEmpty) ...[
