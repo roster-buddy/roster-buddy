@@ -47,8 +47,9 @@ jobs:
           test/timesheet_overtime_rows_test.dart
           test/features/pay/timesheet_review_layout_test.dart
       - name: Analyze changed timesheet code
+        # Match the web release analyzer: real warnings and errors stay fatal.
         run: >-
-          flutter analyze
+          flutter analyze --no-fatal-infos
           lib/features/pay/timesheet_overtime_rows.dart
           lib/features/pay/timesheet_review_layout.dart
           lib/features/pay/overtime_timesheet_section.dart
