@@ -142,6 +142,21 @@ void main() {
             workedOff: '00:56', expectedOvertime: overtime);
     expect(measurePayTurn(allocation, base, allocation).overtime, 6);
     expect(matches(allocation, base, allocation), isTrue);
+    List<String> differences(Duty recorded, Duty? original, Duty? booked,
+        {int overtime = 6}) => timesheetAttendanceDifferences(recorded, original, booked,
+            isRdw: false, rosteredOn: '16:05', rosteredOff: '00:50',
+            workedOn: '16:05', workedOff: '00:56', expectedOvertime: overtime);
+    expect(differences(allocation, base, allocation), isEmpty);
+    expect(differences(allocation, base, allocation, overtime: 7), isNotEmpty);
+    expect(differences(allocation.copyWith(bookOff: '00:57'), base, allocation),
+        contains('Worked times differ'));
+    final monday = DateTime(2026, 12, 14);
+    final mondayBase = duty(monday, '05:04', '13:54', turn: '205',
+        source: RosterSource.baseRoster);
+    final mondayWorked = mondayBase.copyWith(bookOff: '14:54');
+    expect(timesheetAttendanceDifferences(mondayWorked, mondayBase, mondayBase,
+        isRdw: false, rosteredOn: '05:04', rosteredOff: '13:54',
+        workedOn: '05:04', workedOff: '14:54', expectedOvertime: 60), isEmpty);
     expect(matches(allocation, base, allocation, overtime: 7), isFalse);
     expect(matches(allocation, base, allocation, on: '16:04'), isFalse);
     expect(matches(allocation.copyWith(bookOff: '00:57'), base, allocation), isFalse);
