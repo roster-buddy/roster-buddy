@@ -850,28 +850,12 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               }
               continue;
             }
-            final differences = <String>[];
-            if (duty == null) {
-              differences.add('No Roster Buddy entry');
-            } else {
-              final pay = measurePayTurn(duty, base[row.date], allocated[row.date]);
-              if (pay.restDay != (row.type == 'RW')) differences.add('Rest-day working classification differs');
-              if (duty.bookOn != row.workedOn || duty.bookOff != row.workedOff) {
-                differences.add('Worked times differ');
-              }
-              if (row.type == 'O') {
-                final payrollOvertime = _payrollOvertime(row, base[row.date]);
-                if (!timesheetOvertimeBookingMatches(duty, base[row.date], allocated[row.date],
-                    rosteredOn: row.plannedOn, rosteredOff: row.plannedOff,
-                    workedOn: row.workedOn, workedOff: row.workedOff,
-                    expectedOvertime: payrollOvertime)) {
-                  differences.add('Booked times differ');
-                }
-                if (pay.overtime != payrollOvertime) {
-                  differences.add('Overtime differs by ${(pay.overtime - payrollOvertime).abs()} min');
-                }
-              }
-            }
+            final differences = timesheetAttendanceDifferences(
+                duty, base[row.date], allocated[row.date],
+                isRdw: row.type == 'RW',
+                rosteredOn: row.plannedOn, rosteredOff: row.plannedOff,
+                workedOn: row.workedOn, workedOff: row.workedOff,
+                expectedOvertime: _payrollOvertime(row, base[row.date]));
             if (differences.isNotEmpty) {
               discrepancies.add(id);
               statuses[id] = differences.join(' · ');
