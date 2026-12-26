@@ -32,7 +32,7 @@ int timesheetExtraMinutes(TimesheetAttendanceRow row) =>
 /// Read explicit payroll attendance rows, independently of local duty edits.
 Iterable<TimesheetOvertimeRow> timesheetOvertimeRows(String text) sync* {
   for (final row in timesheetAttendanceRows(text)) {
-    if (row.type == 'O') {
+    if (row.type == 'O' || row.type == 'OW') {
       yield (date: row.date, plannedOn: row.plannedOn,
         plannedOff: row.plannedOff, workedOn: row.workedOn,
         workedOff: row.workedOff);
@@ -75,7 +75,7 @@ Iterable<TimesheetAttendanceRow> timesheetAttendanceRows(String text) sync* {
         plannedOff: plannedOff,
         workedOn: m[9]!,
         workedOff: m[10]!,
-        type: code == 'RW' ? 'RW' : code == null ? 'O?' : 'O',
+        type: code == 'RW' ? 'RW' : code == 'OW' ? 'OW' : code == null ? 'O?' : 'O',
       );
     }
   }
@@ -156,7 +156,7 @@ Iterable<({String date, String on, String off, bool attendanceEmpty})>
 
 /// Recover additional attendance using the printed Type/From/To/Hours
 /// columns. A missing O requires matching start, longer duration and
-/// consistent printed hours. O and OW both mean overtime worked.
+/// consistent printed hours. OW is kept separate for rest-day overtime review.
 Iterable<TimesheetAttendanceRow> timesheetColumnAttendanceRows(
     SmartScanResult page) sync* {
   final rightPattern = RegExp(
@@ -182,7 +182,7 @@ Iterable<TimesheetAttendanceRow> timesheetColumnAttendanceRows(
       if (code == null && on != row.on) continue;
     }
     yield (date: row.date, plannedOn: row.on, plannedOff: row.off,
-        workedOn: on, workedOff: off, type: code == 'RW' ? 'RW' : 'O');
+        workedOn: on, workedOff: off, type: code == 'RW' ? 'RW' : code == 'OW' ? 'OW' : 'O');
   }
 }
 
@@ -192,12 +192,12 @@ List<TimesheetAttendanceRow> mergeTimesheetRows(
     Iterable<TimesheetAttendanceRow> rows) {
   final byTimes = <String, TimesheetAttendanceRow>{};
   for (final original in rows) {
-    // Older saved scans labelled OW uncertain. The driver has confirmed it
-    // is the same attendance code as O; normalize before deduplicating.
-    final row = original.type == 'OW?' || original.type == 'OW'
+    // Older saved scans labelled OW uncertain; retain that distinct printed
+    // code instead of normalizing it to ordinary overtime.
+    final row = original.type == 'OW?'
         ? (date: original.date, plannedOn: original.plannedOn,
            plannedOff: original.plannedOff, workedOn: original.workedOn,
-           workedOff: original.workedOff, type: 'O')
+           workedOff: original.workedOff, type: 'OW')
         : original;
     final key = '${row.date}|${row.plannedOn}|${row.plannedOff}|'
         '${row.workedOn}|${row.workedOff}';
