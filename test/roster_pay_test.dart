@@ -142,6 +142,11 @@ void main() {
             workedOff: '00:56', expectedOvertime: overtime);
     expect(measurePayTurn(allocation, base, allocation).overtime, 6);
     expect(matches(allocation, base, allocation), isTrue);
+    bool uncoded(Duty recorded) => matchesUncodedOvertime(recorded, base, allocation,
+        rosteredOn: '16:05', rosteredOff: '00:50', workedOn: '16:05',
+        workedOff: '00:56', expectedOvertime: 6);
+    expect(uncoded(allocation), isTrue);
+    expect(uncoded(allocation.copyWith(bookOff: '00:57')), isFalse);
     List<String> differences(Duty recorded, Duty? original, Duty? booked,
         {int overtime = 6}) => timesheetAttendanceDifferences(recorded, original, booked,
             isRdw: false, rosteredOn: '16:05', rosteredOff: '00:50',
@@ -181,6 +186,12 @@ void main() {
         timesheetAttendanceReview(recorded, base, booked,
             code: code, rosteredOn: '05:04', rosteredOff: '13:54',
             workedOn: '05:04', workedOff: '14:54', expectedOvertime: overtime);
+    bool uncoded(Duty recorded, int minutes) => matchesUncodedOvertime(recorded, rest, booked,
+        rosteredOn: '05:04', rosteredOff: '13:54', workedOn: '05:04',
+        workedOff: '14:54', expectedOvertime: minutes);
+    expect(uncoded(worked, 60), isTrue);
+    expect(uncoded(worked, 61), isFalse);
+    expect(uncoded(worked.copyWith(bookOff: '14:55'), 60), isFalse);
     expect(review(worked, rest).differences, isEmpty);
     expect(review(worked, rest).awaiting, isNull);
     expect(review(worked, rest, overtime: 61).differences, isNotEmpty);

@@ -522,3 +522,20 @@ class PayEstimate {
   double? get net =>
       supportsNet ? taxable - paye - nationalInsurance - other : null;
 }
+
+/// Reconcile a missing scan code without changing the saved payroll evidence.
+bool matchesUncodedOvertime(Duty? duty, Duty? base, Duty? allocation, {
+  required String rosteredOn, required String rosteredOff,
+  required String workedOn, required String workedOff,
+  required int expectedOvertime,
+}) {
+  if (duty == null || !duty.dutyType.countsAsWorking ||
+      expectedOvertime <= 0 || workedOn != rosteredOn) return false;
+  final pay = measurePayTurn(duty, base, allocation);
+  if (!pay.restDay && base?.isSpare != true) return false;
+  return timesheetAttendanceDifferences(duty, base, allocation,
+      isRdw: pay.restDay, additionalOvertime: true,
+      rosteredOn: rosteredOn, rosteredOff: rosteredOff,
+      workedOn: workedOn, workedOff: workedOff,
+      expectedOvertime: expectedOvertime).isEmpty;
+}

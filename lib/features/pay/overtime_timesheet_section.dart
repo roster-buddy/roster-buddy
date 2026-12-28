@@ -361,7 +361,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     final booked = allocated ?? base;
     final confirmed = confirmedPayrollBooking(duty);
     final isRdw = row.type == 'RW' || row.type == 'OW' ||
-        (row.type == 'O' && pay?.restDay == true);
+        ((row.type == 'O' || row.type == 'O?') && pay?.restDay == true);
     final hasOvertime = row.type != 'RW';
     final overtime = _payrollOvertime(row, base);
     final comparisons = <({String label, String value})>[];
@@ -404,7 +404,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     }
     final summary = group == TimesheetReviewGroup.resolved
         ? (_updatedRows.contains(id) ? 'Updated successfully' :
-            row.type == 'OW' ? 'Rest-day working + $overtime min overtime matches' :
+            (row.type == 'OW' || (row.type == 'O?' && isRdw)) ? 'Rest-day working + $overtime min overtime matches' :
             isRdw ? 'Rest-day working matches' : '$overtime min overtime matches')
         : group == TimesheetReviewGroup.awaiting ? status
         : notes.isEmpty ? status : notes.join(' · ');
@@ -422,6 +422,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       details: [
         const Text('Timesheet', style: TextStyle(fontWeight: FontWeight.bold)),
         Text(_payrollText(row)),
+        if (row.type == 'O?' && group == TimesheetReviewGroup.resolved)
+          Text(isRdw ? 'RDW inferred from the roster. The scan did not read the attendance code.'
+              : 'Overtime inferred from matching times. The scan did not read the attendance code.'),
         const SizedBox(height: 8),
         const Text('Roster Buddy', style: TextStyle(fontWeight: FontWeight.bold)),
         Text(_rosterText(row.date)),
@@ -836,17 +839,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               statuses[id] = 'Conflicting scan readings — check original';
               continue;
             }
-            final booking = allocated[row.date] ?? base[row.date];
             final duty = duties[row.date];
             if (row.type == 'O?') {
               final confirmedBooking = confirmedPayrollBooking(duty);
-              final spareMatches = duty != null && base[row.date]?.isSpare == true &&
-                  booking?.bookOn == row.plannedOn && booking?.bookOff == row.plannedOff &&
-                  matchesExtendedSpareTimes(duty, base[row.date], allocated[row.date],
-                      payrollOn: row.workedOn, payrollOff: row.workedOff) &&
-                  measurePayTurn(duty, base[row.date], allocated[row.date]).overtime ==
-                      _payrollOvertime(row, base[row.date]);
-              if (spareMatches) {
+              if (matchesUncodedOvertime(duty, base[row.date], allocated[row.date],
+                  rosteredOn: row.plannedOn, rosteredOff: row.plannedOff,
+                  workedOn: row.workedOn, workedOff: row.workedOff,
+                  expectedOvertime: _payrollOvertime(row, base[row.date]))) {
                 statuses[id] = 'Matches Roster Buddy';
               } else if (confirmedBooking?.on == row.plannedOn &&
                   confirmedBooking?.off == row.plannedOff &&
@@ -887,7 +886,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           final spare = base[date]?.isSpare == true;
           final matchedRow = candidates.length == 1 &&
               (candidates.single.type == 'O' || candidates.single.type == 'OW' ||
-                  (spare && candidates.single.type == 'O?')) &&
+                  candidates.single.type == 'O?') &&
               statuses[_rowId(candidates.single)] == 'Matches Roster Buddy' &&
               _payrollOvertime(candidates.single, base[date]) == entry.minutes;
           final matchedSpare = spare && matchedSpareDates.contains(date) &&
