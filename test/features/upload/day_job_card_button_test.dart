@@ -17,14 +17,14 @@ JobCardMatch _match() => JobCardMatch(
 );
 
 void main() {
-  testWidgets('missing card is automatically disabled', (tester) async {
+  testWidgets('missing card hides the button entirely', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayJobCardButton(
       loadMatch: () async => null,
       openMatch: (_, _) async { fail('Missing card must not open'); },
     ))));
     await tester.pumpAndSettle();
-    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Job Card not available'));
-    expect(button.onPressed, isNull);
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.text('Job Card not available'), findsNothing);
   });
 
   testWidgets('job card search is automatic and leaves other actions usable', (tester) async {
