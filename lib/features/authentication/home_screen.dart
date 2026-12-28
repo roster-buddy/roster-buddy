@@ -346,8 +346,9 @@ Future<bool> _openAnnualLeaveRequestCancellationEmail({
   );
 }
 
-Widget _inlineJobCard(Future<JobCardMatch?> Function() load, JobCardService service) =>
+Widget _inlineJobCard(Duty duty, Future<JobCardMatch?> Function() load, JobCardService service) =>
     DayJobCardButton(
+      key: ValueKey('${duty.date.toIso8601String()}|${duty.turnNumber}|${duty.bookOn}|${duty.bookOff}|${duty.isAmendedTurn}'),
       loadMatch: load,
       openMatch: (context, match) => openJobCardViewer(context, service, match),
     );
@@ -3775,7 +3776,7 @@ class _DashboardPageState extends State<_DashboardPage> {
             onNavigationEnabledChanged: setNavigationEnabled,
             jobCardButton: duty != null && duty.dutyType.countsAsWorking &&
                 (leaveRequest == null || leaveRequest.status == AnnualLeaveRequestStatus.cancelled)
-              ? _inlineJobCard(() => _findDashboardJobCard(duty), _jobCardService) : null,
+              ? _inlineJobCard(duty, () => _findDashboardJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadDashboardDuties(); }),
           children: [
                 PersonalDayNoteSection(
@@ -8395,7 +8396,7 @@ class _CalendarPageState extends State<_CalendarPage> {
             onPreviousDay: previous, onNextDay: next,
             onNavigationEnabledChanged: setNavigationEnabled,
             jobCardButton: duty != null && duty.dutyType == DutyType.working && !isGrantedAnnualLeave
-              ? _inlineJobCard(() => _findCalendarJobCard(duty), _jobCardService) : null,
+              ? _inlineJobCard(duty, () => _findCalendarJobCard(duty), _jobCardService) : null,
             onChanged: () { widget.onRosterChanged(); _loadMonth(); }),
           children: [
                 PersonalDayNoteSection(
@@ -12167,7 +12168,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
         decoration: BoxDecoration(color: isDark ? colour : colour.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16)),
         child: Column(children: [
           Row(children: [
-            Expanded(child: Text(type, style: TextStyle(color: shiftText, fontWeight: FontWeight.w800))),
+            const Spacer(),
             if (!annualLeave && duty != null) _RosterSourceBadge(source: duty!.source),
           ]),
           const SizedBox(height: 4),
@@ -12176,7 +12177,8 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
             clock('Finish', off, overnight)]),
           Divider(height: 9, color: shiftText.withValues(alpha: .35)),
           Row(children: [
-            Expanded(child: Text(duty?.displayTurnLabel ?? '',
+            Expanded(child: Text(duty?.isAmendedTurn == true && duty?.isStandby != true && duty?.displayTurnNumber?.isNotEmpty == true
+                ? 'Turn ${duty!.displayTurnNumber} STP' : duty?.displayTurnLabel ?? '',
               textAlign: TextAlign.center, style: TextStyle(color: shiftText, fontWeight: FontWeight.w800))),
             Container(key: const ValueKey('action-centre-divider'), width: 1, height: 28, color: shiftText.withValues(alpha: .35)),
             Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 5),
