@@ -119,7 +119,7 @@ jobs:
           const scope = self.registration.scope;
           const urls = new Set(ASSETS.map(p => new URL(p, scope).href));
           self.addEventListener('install', event => {
-            event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...urls])));
+            event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...urls].map(url => new Request(url, {cache: 'reload'})))));
           });
           self.addEventListener('activate', event => {
             event.waitUntil(self.clients.claim());
@@ -138,8 +138,16 @@ jobs:
             if (requestedBuild && requestedBuild !== VERSION) return;
             url.search = '';
             if (!urls.has(url.href)) return;
-            event.respondWith(fetch(request).catch(() =>
-              caches.open(CACHE).then(cache => cache.match(url.href))));
+            // Explicitly versioned requests can use the matching immutable cache.
+            // Unversioned requests remain network-first to avoid mixing releases.
+            if (requestedBuild === VERSION && !url.searchParams.has('rb-retry') &&
+                !new URL(request.url).searchParams.has('rb-retry')) {
+              event.respondWith(caches.open(CACHE).then(async cache =>
+                (await cache.match(url.href)) || fetch(request)));
+            } else {
+              event.respondWith(fetch(request).catch(() =>
+                caches.open(CACHE).then(cache => cache.match(url.href))));
+            }
           });
           """
           (root / 'roster_offline_sw.js').write_text(
