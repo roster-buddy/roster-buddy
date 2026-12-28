@@ -1,3 +1,4 @@
+import 'saved_roster.dart';
 import '../pay/overtime_timesheet_section.dart';
 import '../pay/pay_page.dart';
 import '../annual_leave/advance_leave_email.dart';
@@ -353,13 +354,27 @@ Widget _inlineJobCard(Duty duty, Future<JobCardMatch?> Function() load, JobCardS
       openMatch: (context, match) => openJobCardViewer(context, service, match),
     );
 
+void _savedDay(BuildContext context, DateTime date, Duty? duty) {
+  showDialog<void>(context: context, builder: (context) => AlertDialog(
+    title: Text(MaterialLocalizations.of(context).formatFullDate(date)),
+    content: Text(duty == null ? 'No saved duty for this date.' : [
+      duty.displayTurnLabel ?? duty.dutyType.name,
+      if (duty.hasTimes) '${duty.bookOn} – ${duty.bookOff}',
+      'Offline · Read only',
+    ].join('\n')),
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+  ));
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
+    this.savedRoster,
     this.showDepotDocuments = false,
     this.showPendingActions = false,
     super.key,
   });
 
+  final Map<String, dynamic>? savedRoster;
   final bool showDepotDocuments;
   final bool showPendingActions;
 
@@ -391,11 +406,33 @@ class _HomeScreenState extends State<HomeScreen> {
   _CalendarDayAction? _calendarRequestedAction;
   int _calendarRequestVersion = 0;
 
+  late final RosterConnection _connection;
+  late final AppLifecycleListener _lifecycle;
+  bool get _offline => _connection.offline != null;
+
+  void _connectionChanged() {
+    if (!mounted) return;
+    if (_offline) {
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive) {
+        Navigator.of(context).popUntil((r) => r == route || r.isFirst);
+      }
+    }
+    setState(() {
+      if (_offline && _selectedIndex > 1) _selectedIndex = 0;
+      _dashboardRefreshVersion++;
+    });
+    if (!_offline) _refreshPendingActionCount();
+  }
+
   @override
   void initState() {
     super.initState();
+    _connection = RosterConnection(_connectionChanged, widget.savedRoster);
+    _lifecycle = AppLifecycleListener(onResume: _connection.check);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _connection.start());
     _refreshPendingActionCount();
-    final reminderDate = shiftReminderDate(Uri.base);
+    final reminderDate = _offline ? null : shiftReminderDate(Uri.base);
     if (reminderDate != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -420,6 +457,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _connection.dispose();
     _sharedNavigation?.unregister(this);
     _rosterNoticeTimer?.cancel();
     _rosterBanner.dismiss();
@@ -427,6 +466,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _refreshPendingActionCount() async {
+    if (_offline) return;
     if (_checkingNotices) return;
     _checkingNotices = true;
     try {
@@ -626,6 +666,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _selectMainTab(int index) async {
     if (!mounted) return;
+    if (_offline && index > 1) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reconnect to use this feature.')));
+      return;
+    }
     if (index == 2) {
       await _openUploadPicker();
       return;
@@ -639,6 +683,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _navigateFromChild(int destination) async {
+    if (_offline && destination > 1) return;
     if (destination == 2) {
       await _openUploadPicker();
       return;
@@ -662,6 +707,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openUploadPicker() async {
+    if (_offline) return;
     try {
       final UploadSource? selectedSource = await chooseUploadSource(context);
       if (selectedSource == null || !mounted) return;
@@ -731,7 +777,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await _refreshPendingActionCount();
   }
 
-  Future<void> _openDepotDocuments() => Navigator.of(context).push<void>(
+  Future<void> _openDepotDocuments() => _offline ? Future<void>.value() : Navigator.of(context).push<void>(
     MaterialPageRoute(builder: (_) => DepotDocumentsPage(
       onUpload: _openUploadPicker,
       onRosterChanged: _notifyRosterChanged,
@@ -750,6 +796,7 @@ class _HomeScreenState extends State<HomeScreen> {
       AnnualLeaveService();
 
   Future<void> _openPendingActions() async {
+    if (_offline) return;
     await _markPendingActionsSeen();
 
     if (!mounted) {
@@ -809,12 +856,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final List<Widget> pages = [
       _DashboardPage(
+        connection: _connection,
         onUpload: _openUploadPicker,
         onCalendarAction: _openCalendarAction,
         onRosterChanged: _notifyRosterChanged,
         refreshVersion: _dashboardRefreshVersion,
       ),
       _CalendarPage(
+        connection: _connection,
         key: _calendarKey,
         refreshVersion: _dashboardRefreshVersion,
         requestedDate: _calendarRequestedDate,
@@ -828,16 +877,19 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
       _DashboardPage(
+        connection: _connection,
         onUpload: _openUploadPicker,
         onCalendarAction: _openCalendarAction,
         onRosterChanged: _notifyRosterChanged,
         refreshVersion: _dashboardRefreshVersion,
       ),
+      if (_offline) const SizedBox.shrink() else
       AnnualLeaveSettingsPage(
         embedded: true,
         onRosterChanged: _notifyRosterChanged,
         refreshVersion: _dashboardRefreshVersion,
       ),
+      if (_offline) const SizedBox.shrink() else
       AppSettingsPage(
         onOpenNotifications: _openPendingActions,
         onOpenDocuments: _openDepotDocuments,
@@ -882,14 +934,14 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           IconButton(
             tooltip: 'Depot documents',
-            onPressed: _openDepotDocuments,
+            onPressed: _offline ? null : _openDepotDocuments,
             icon: const Icon(Icons.folder_open_outlined),
           ),
           IconButton(
             tooltip: _pendingActionCount == 0
                 ? 'Pending Actions'
                 : 'Pending Actions ($_pendingActionCount)',
-            onPressed: _openPendingActions,
+            onPressed: _offline ? null : _openPendingActions,
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -2844,6 +2896,7 @@ typedef _DashboardDayData = ({
 
 class _DashboardPage extends StatefulWidget {
   const _DashboardPage({
+    this.connection,
     required this.onUpload,
     required this.onCalendarAction,
     required this.onRosterChanged,
@@ -2854,6 +2907,7 @@ class _DashboardPage extends StatefulWidget {
   final void Function(DateTime date, _CalendarDayAction action)
   onCalendarAction;
   final VoidCallback onRosterChanged;
+  final RosterConnection? connection;
   final int refreshVersion;
 
   @override
@@ -2861,6 +2915,7 @@ class _DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<_DashboardPage> {
+  bool get _offline => widget.connection?.offline != null;
   static const Color navy = Color(0xFF102A43);
   static const Color railwayBlue = Color(0xFF1769AA);
   static const Color workingGreen = Color(0xFF2E7D32);
@@ -2927,6 +2982,16 @@ class _DashboardPageState extends State<_DashboardPage> {
       );
       final DateTime fatigueRangeEnd = nextSevenDates.last;
 
+      final saved = widget.connection?.offline;
+      if (saved != null) {
+        setState(() {
+          _todayDuty = saved[_dashboardDateKey(today)];
+          _thisWeekDuties = saved;
+          _isLoading = false;
+          if (saved.isEmpty) _loadError = 'Reconnect to refresh your saved roster.';
+        });
+        return;
+      }
       final Future<Map<String, Duty>> dutiesFuture = _dutyResolver
           .getResolvedDutiesForRange(fatigueRangeStart, fatigueRangeEnd);
 
@@ -3035,6 +3100,7 @@ class _DashboardPageState extends State<_DashboardPage> {
         return;
       }
 
+      widget.connection?.failed(error);
       setState(() {
         _todayDuty = null;
         _hidden18Result = null;
@@ -3261,8 +3327,9 @@ class _DashboardPageState extends State<_DashboardPage> {
                 const SizedBox(height: 4),
                 _buildNextSevenDaysCard(),
                 const SizedBox(height: 10),
-                _buildHidden18StatusCard(),
-                if (user != null) ...[
+                if (!_offline) _buildHidden18StatusCard()
+                else const Center(child: Text('Offline · Reconnect for Hidden 18 and pay')),
+                if (user != null && !_offline) ...[
                   const SizedBox(height: 8),
                   HomePayCard(
                     userId: user.id,
@@ -3350,13 +3417,17 @@ class _DashboardPageState extends State<_DashboardPage> {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () {
+            if (_offline) {
+              _savedDay(context, date, duty);
+              return;
+            }
           _showDashboardDayDetails(
             date: date,
             duty: duty,
             leaveRequest: leaveRequest,
           );
         },
-        onLongPress: () {
+        onLongPress: _offline ? null : () {
           _showDashboardDayActions(date: date, duty: duty);
         },
         child: Container(
@@ -3628,8 +3699,8 @@ class _DashboardPageState extends State<_DashboardPage> {
     return PayAccentCard(
       color: accent,
       splitColor: sundayUnavailable ? Colors.grey : null,
-      onTap: () => _showDashboardDayDetails(date: duty.date, duty: _todayDuty),
-      onLongPress: () => _showDashboardDayActions(date: duty.date, duty: _todayDuty),
+      onTap: _offline ? () => _savedDay(context, duty.date, _todayDuty) : () => _showDashboardDayDetails(date: duty.date, duty: _todayDuty),
+      onLongPress: _offline ? null : () => _showDashboardDayActions(date: duty.date, duty: _todayDuty),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
@@ -3692,7 +3763,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                   if (duty.dutyType == DutyType.restDay) ...[
                     const SizedBox(height: 6),
                     FilledButton.icon(
-                      onPressed: () {
+                      onPressed: _offline ? null : () {
                         _showDashboardAllocateShiftDialog(
                           date: duty.date,
                           originalDuty: duty,
@@ -5799,6 +5870,7 @@ class _RosterSourceBadge extends StatelessWidget {
 
 class _CalendarPage extends StatefulWidget {
   const _CalendarPage({
+    this.connection,
     required this.refreshVersion,
     required this.requestedDate,
     required this.requestedAction,
@@ -5808,6 +5880,7 @@ class _CalendarPage extends StatefulWidget {
     super.key,
   });
 
+  final RosterConnection? connection;
   final int refreshVersion;
   final DateTime? requestedDate;
   final _CalendarDayAction? requestedAction;
@@ -5820,6 +5893,7 @@ class _CalendarPage extends StatefulWidget {
 }
 
 class _CalendarPageState extends State<_CalendarPage> {
+  bool get _offline => widget.connection?.offline != null;
   final ScrollController _calendarScrollController = ScrollController();
   List<ShiftSwap> _restDayMoves = <ShiftSwap>[];
   Set<String> _pendingRdwDates = <String>{};
@@ -6093,6 +6167,25 @@ class _CalendarPageState extends State<_CalendarPage> {
     try {
       final List<DateTime> calendarDates = _calendarDates();
 
+      final saved = widget.connection?.offline;
+      if (saved != null) {
+        if (_restDayPicker != null) _finishRestDaySelection(false);
+        setState(() {
+          _isSelectingAnnualLeaveDates = false;
+          _isSelectingAnnualLeaveCancellationDates = false;
+          _selectedAnnualLeaveDateKeys.clear();
+          _selectedAnnualLeaveCancellationDateKeys.clear();
+          _loadedMonthKey = monthKey;
+          _dutiesByDate = saved;
+          _isLoading = false;
+          if (!calendarDates.any((date) => date.month == _displayedMonth.month &&
+              saved.containsKey(_dateKey(date)))) {
+            _loadError = 'This month is not saved. Reconnect to load it.';
+          }
+        });
+        return;
+      }
+
       final Future<Map<String, Duty>> dutiesFuture = _dutyResolver
           .getResolvedDutiesForRange(calendarDates.first, calendarDates.last);
 
@@ -6167,6 +6260,7 @@ class _CalendarPageState extends State<_CalendarPage> {
         return;
       }
 
+      widget.connection?.failed(error);
       setState(() {
         _dutiesByDate = <String, Duty>{};
         _leaveRequestsByDate = <String, AnnualLeaveRequest>{};
@@ -7459,6 +7553,10 @@ class _CalendarPageState extends State<_CalendarPage> {
           child: InkWell(
           borderRadius: BorderRadius.circular(11),
           onTap: () {
+            if (_offline) {
+              _savedDay(context, date, duty);
+              return;
+            }
             if (_restDayPicker != null) {
               _toggleRestDayDate(date, selectableRestDayDuty);
               return;
@@ -7483,7 +7581,7 @@ class _CalendarPageState extends State<_CalendarPage> {
             _showDayDetails(date: date, duty: duty);
           },
           onLongPress:
-              (_restDayPicker != null || _isSelectingAnnualLeaveDates ||
+              (_offline || _restDayPicker != null || _isSelectingAnnualLeaveDates ||
                   _isSelectingAnnualLeaveCancellationDates)
               ? null
               : () => _showDayActions(date: date, duty: duty),
