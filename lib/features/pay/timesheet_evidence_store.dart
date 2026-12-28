@@ -9,13 +9,15 @@ typedef PlannedTimes = ({String on, String off});
 /// Only parsed attendance and planned-time fields are retained, never the
 /// full OCR document. Each driver's outstanding evidence is kept separately.
 class TimesheetDayEvidence {
-  const TimesheetDayEvidence(this.rows, this.planned);
+  const TimesheetDayEvidence(this.rows, this.planned, [this.codes = const <String>{}]);
+  final Set<String> codes;
   final List<TimesheetAttendanceRow> rows;
   final Set<PlannedTimes> planned;
 
   Map<String, dynamic> toJson() => {
     'rows': [for (final row in rows) [row.date, row.plannedOn, row.plannedOff,
       row.workedOn, row.workedOff, row.type]],
+    'codes': codes.toList()..sort(),
     'planned': [for (final times in planned) [times.on, times.off]],
   };
 
@@ -27,6 +29,7 @@ class TimesheetDayEvidence {
           workedOff: row[4] as String, type: row[5] as String)],
         {for (final times in json['planned'] as List<dynamic>)
           (on: times[0] as String, off: times[1] as String)},
+        (json['codes'] as List<dynamic>?)?.cast<String>().toSet() ?? <String>{},
       );
 }
 
