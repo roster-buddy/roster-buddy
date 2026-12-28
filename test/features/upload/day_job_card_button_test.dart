@@ -40,7 +40,7 @@ void main() {
     pending.complete(_match());
     await tester.pumpAndSettle();
     expect(opened, 1);
-    expect(find.text('Open LTP Job Card'), findsOneWidget);
+    expect(find.text('Open Job Card (LTP)'), findsOneWidget);
   });
 
   testWidgets('closing or changing days drops a pending job card result', (tester) async {
