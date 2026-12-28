@@ -18,11 +18,15 @@ import '../smart_scan/smart_scan_local_engine.dart';
 import '../smart_scan/smart_scan_page_text_reconstructor.dart';
 import '../smart_scan/smart_scan_result.dart';
 
-bool timesheetAbsenceMatches(String code, DutyType type, {required bool zeroTimes}) =>
+bool timesheetAbsenceMatches(String code, DutyType type, {required bool zeroTimes,
+    String? remarks, DutyType? underlying}) =>
     switch (code) {
       'AL' => type == DutyType.annualLeave,
       'BH' => type == DutyType.publicHoliday,
-      'ND' => zeroTimes && (type == DutyType.restDay || type == DutyType.unavailable),
+      'ND' => zeroTimes && (type == DutyType.restDay || type == DutyType.unavailable ||
+          (type == DutyType.annualLeave &&
+              (remarks ?? '').toLowerCase().contains('block annual leave') &&
+              (underlying == DutyType.restDay || underlying == DutyType.unavailable))),
       _ => false,
     };
 
@@ -100,13 +104,16 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     final duty = _scanDuties[date];
     final codes = _evidence[date]?.codes ?? <String>{};
     final label = codes.isEmpty ? null : codes.map((c) =>
-        const {'BH':'Bank holiday', 'ND':'Non-working day', 'AL':'Annual leave'}[c] ?? c).join(' / ');
+        const {'BH':'Bank holiday', 'ND':'No duties', 'AL':'Annual leave'}[c] ?? c).join(' / ');
+    final leaveND = codes.length == 1 && codes.contains('ND') &&
+        duty?.dutyType == DutyType.annualLeave;
     final times = rostered == null ? 'Unclear scan' :
         '${rostered.on}–${rostered.off}';
     return TimesheetReviewCard(
       key: ValueKey('normal-$date'),
       date: DateTime.parse(date),
-      status: label != null ? (matched ? '$label matches' : '$label · check roster')
+      status: leaveND ? (matched ? 'No duties · day off during block leave'
+          : 'No duties · check annual leave') : label != null ? (matched ? '$label matches' : '$label · check roster')
           : matched ? 'Shift times match' : rostered == null ? 'Times unclear · check original' : 'Rostered times need checking',
       group: matched ? TimesheetReviewGroup.resolved : TimesheetReviewGroup.awaiting,
       comparisons: matched ? const [] : [
@@ -117,6 +124,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         if (label != null) Text('Timesheet: $label'),
         Text('Timesheet rostered: $times'),
         Text('Roster Buddy: ${_span(duty)}'),
+        if (leaveND)
+          Text(matched ? 'The roster shows a day off within block leave. The sheet records no duties (ND).'
+              : 'The sheet records no duties (ND). Check whether this was a day off or should have been recorded as annual leave (AL).')
+        else
         Text(matched && label != null ? 'Absence code matches the roster.'
             : matched ? 'Shift times match; payroll payment has not been verified.'
             : 'Check the original sheet and roster. No payroll discrepancy has been established.'),
@@ -193,8 +204,16 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   String _span(Duty? duty) {
     if (duty == null) return 'No entry';
-    if (!duty.dutyType.countsAsWorking) return duty.dutyType == DutyType.restDay
-        ? 'Rest day' : duty.dutyType.name;
+    if (!duty.dutyType.countsAsWorking) {
+      return switch (duty.dutyType) {
+        DutyType.restDay => 'Rest day',
+        DutyType.publicHoliday => 'Bank holiday',
+        DutyType.annualLeave => 'Annual leave',
+        DutyType.unavailable => 'Unavailable',
+        DutyType.sick => 'Sick leave',
+        _ => 'Unknown',
+      };
+    }
     return duty.hasTimes ? '${duty.bookOn}–${duty.bookOff}' : 'Working — times unavailable';
   }
 
@@ -836,6 +855,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               final times = plannedReadings[date]!;
               final compatible = codes.length == 1 && times.length <= 1 &&
                   timesheetAbsenceMatches(codes.single, duty.dutyType,
+                    underlying: (allocated[date] ?? base[date])?.dutyType,
+                    remarks: duty.remarks,
                     zeroTimes: times.length == 1 && times.single.on == '00:00' &&
                         times.single.off == '00:00');
               (compatible ? matchedNormalDates : unclearNormalDates).add(date);
