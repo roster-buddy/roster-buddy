@@ -240,6 +240,45 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    window.rosterCheckRelease = async () => {
+      const url = new URL('roster-release.json', document.baseURI);
+      url.searchParams.set('check', Date.now());
+      const response = await fetch(url, {cache: 'no-store'});
+      if (!response.ok) throw Error('Release unavailable');
+      const {number} = await response.json();
+      if (typeof number !== 'string' || !/^\d+\.\d+$/.test(number)) throw Error('Invalid release');
+      return number;
+    };
+
+    window.rosterInstallRelease = async number => {
+      const registration = await navigator.serviceWorker.register(
+        'roster_offline_sw.js', {updateViaCache: 'none'});
+      await registration.update();
+      const deadline = Date.now() + 60000;
+      while (Date.now() < deadline) {
+        const worker = registration.active;
+        if (worker?.state === 'activated') {
+          const version = await new Promise(resolve => {
+            const channel = new MessageChannel();
+            const finish = value => {
+              channel.port1.close();
+              resolve(value);
+            };
+            const timer = setTimeout(() => finish(null), 750);
+            channel.port1.onmessage = event => {
+              clearTimeout(timer);
+              finish(event.data);
+            };
+            worker.postMessage('roster-version', [channel.port2]);
+          });
+          if (version === number) return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+      throw Error('Update not ready');
+    };
+  </script>
   <script type="module" src="roster_scanner.mjs"></script>
   <script type="module" src="roster_push.mjs"></script>
   <script id="roster-bootstrap" src="flutter_bootstrap.js" async></script>

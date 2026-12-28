@@ -96,6 +96,7 @@ jobs:
 
           root = Path('build/web')
           version = os.environ['ROSTER_BUILD_ID']
+          release = os.environ['GITHUB_RUN_NUMBER'] + '.' + os.environ['GITHUB_RUN_ATTEMPT']
           bootstrap = root / 'flutter_bootstrap.js'
           source = bootstrap.read_text()
           assert '__ROSTER_BUILD__' in source
@@ -115,7 +116,10 @@ jobs:
           assets = sorted(p.relative_to(root).as_posix() for p in root.rglob('*')
                           if p.is_file() and p.name not in ('flutter_service_worker.js', 'roster_push_sw.js'))
           worker = r"""
-          const CACHE = 'roster-shell-' + VERSION;
+          const CACHE = 'roster-shell-' + VERSION + '-' + RELEASE;
+          self.addEventListener('message', event => {
+            if (event.data === 'roster-version') event.ports[0]?.postMessage(RELEASE);
+          });
           const scope = self.registration.scope;
           const urls = new Set(ASSETS.map(p => new URL(p, scope).href));
           self.addEventListener('install', event => {
@@ -155,8 +159,11 @@ jobs:
           });
           """
           (root / 'roster_offline_sw.js').write_text(
+              'const RELEASE = ' + json.dumps(release) + ';\n' +
               'const VERSION = ' + json.dumps(version) + ';\n' +
               'const ASSETS = ' + json.dumps(assets) + ';\n' + worker)
+          # Keep the release check outside the offline asset list.
+          (root / 'roster-release.json').write_text(json.dumps({'number': release}))
           # Register independently of Flutter startup; never block online launch.
           index = index.replace('</body>', '''<script>
           if ('serviceWorker' in navigator) {
@@ -216,6 +223,8 @@ jobs:
             assert.equal(new URL(page.url()).searchParams.get('notifications'), '1');
             await page.locator('#roster-startup').waitFor({ state: 'detached', timeout: 45000 });
             await page.locator('flutter-view').waitFor({ state: 'attached' });
+            const current = await page.evaluate(() => window.rosterCheckRelease());
+            assert.equal(current, process.env.GITHUB_RUN_NUMBER + '.' + process.env.GITHUB_RUN_ATTEMPT);
           } finally {
             await browser.close();
           }

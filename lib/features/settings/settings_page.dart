@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'update_stub.dart' if (dart.library.js_interop) 'update_web.dart';
 import '../../core/widgets/roster_navigation.dart';
 import '../../core/services/driver_email_identity.dart';
 import '../pay/pay_page.dart';
@@ -235,14 +237,15 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
   }
 
   Future<void> _openAbout() => showModalBottomSheet<void>(
-    context: context, showDragHandle: true,
-    builder: (_) => SafeArea(child: Padding(
+    context: context, showDragHandle: true, isScrollControlled: true,
+    builder: (_) => SafeArea(child: SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(20, 4, 20, 28),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Roster Buddy', style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 24, fontWeight: FontWeight.w800)),
           SizedBox(height: 8),
           Text(AppBuild.label),
+          if (kIsWeb) const _UpdateButton(),
           SizedBox(height: 4),
           Text(AppBuild.revision),
           SizedBox(height: 16),
@@ -4949,3 +4952,57 @@ class _SettingsSectionTitle extends StatelessWidget {
   }
 }
 
+
+class _UpdateButton extends StatefulWidget {
+  const _UpdateButton();
+
+  @override
+  State<_UpdateButton> createState() => _UpdateButtonState();
+}
+
+class _UpdateButtonState extends State<_UpdateButton> {
+  String? available;
+  String? message;
+  bool busy = false;
+
+  Future<void> _run() async {
+    if (busy) return;
+    final install = available;
+    setState(() {
+      busy = true;
+      message = install == null ? 'Checking for updates…' : 'Preparing $install. Keep the app open…';
+    });
+    try {
+      final latest = await checkRelease().timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      if (latest == AppBuild.number) {
+        available = null;
+        message = 'You’re up to date ($latest).';
+      } else if (latest != install) {
+        available = latest;
+        message = 'Version $latest is available. Installing will reopen Roster Buddy.';
+      } else {
+        await installRelease(latest).timeout(const Duration(seconds: 70));
+        if (mounted) restartApp();
+      }
+    } catch (_) {
+      message = 'Could not ${install == null ? "check for" : "install"} updates. Check your connection and try again.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FilledButton.icon(
+        icon: busy ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.system_update_alt),
+        label: Text(available == null ? 'Check for updates' : 'Install $available'),
+        onPressed: busy ? null : _run,
+      ),
+      if (message != null) Semantics(liveRegion: true, child: Text(message!)),
+    ],
+  );
+}
