@@ -15,15 +15,25 @@ void main() {
     expect(times.keys.single,'2026-12-21');
     expect(times.values.single.single,(on:'05:10',off:'13:59'));
   });
-  test('ND covers days off, including a rostered rest day within block leave', () {
+  test('December block week covers four AL days and two ND days despite base shifts', () {
+    const week = ['AL','AL','AL','AL','ND','ND'];
+    for (var i = 0; i < week.length; i++) {
+      expect(timesheetAbsenceMatches(week[i], DutyType.annualLeave,
+          zeroTimes: i >= 4, remarks: 'Winter block annual leave'),
+          isTrue, reason: 'December ${7+i}');
+    }
+    for (final label in ['AW', 'Summer block annual leave – first week',
+        'Winter block annual leave – Moved block annual leave']) {
+      expect(timesheetAbsenceMatches('ND', DutyType.annualLeave,
+          zeroTimes: true, remarks: label), isTrue);
+    }
+    for (final label in [null, 'Floating annual leave', 'Floating annual leave – block leave']) {
+      expect(timesheetAbsenceMatches('ND', DutyType.annualLeave,
+          zeroTimes: true, remarks: label), isFalse);
+    }
+    expect(timesheetAbsenceMatches('ND', DutyType.annualLeave,
+        zeroTimes: false, remarks: 'Winter block annual leave'), isFalse);
     expect(timesheetAbsenceMatches('ND', DutyType.unavailable, zeroTimes: true), isTrue);
-    bool matches(DutyType? underlying, {String remarks = 'Winter block annual leave'}) =>
-        timesheetAbsenceMatches('ND', DutyType.annualLeave, zeroTimes: true,
-            underlying: underlying, remarks: remarks);
-    expect(matches(DutyType.restDay), isTrue);
-    expect(matches(DutyType.working), isFalse);
-    expect(matches(null), isFalse);
-    expect(matches(DutyType.restDay, remarks: 'Floating annual leave'), isFalse);
     expect(timesheetAbsenceMatches('ND', DutyType.restDay, zeroTimes: false), isFalse);
   });
 
