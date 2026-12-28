@@ -919,11 +919,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             final codes = evidence[date]!.codes;
             if (codes.isNotEmpty) {
               final times = plannedReadings[date]!;
-              final compatible = codes.length == 1 && times.length <= 1 &&
+              // Explicit absence codes take precedence over planned hours.
+              // ND may have blank planned fields; nonzero readings remain
+              // ambiguous. Actual attendance rows are handled separately.
+              final compatible = codes.length == 1 &&
                   timesheetAbsenceMatches(codes.single, duty.dutyType,
                     remarks: duty.remarks,
-                    zeroTimes: times.length == 1 && times.single.on == '00:00' &&
-                        times.single.off == '00:00');
+                    zeroTimes: times.isEmpty || times.every((t) =>
+                        t.on == '00:00' && t.off == '00:00'));
               (compatible ? matchedNormalDates : unclearNormalDates).add(date);
               continue;
             }
