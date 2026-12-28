@@ -346,3 +346,26 @@ Set<String> recoverTimesheetFields(Iterable<String> tables,
   }
   return recovered;
 }
+
+/// Accept a missing hours total only on ordinary two-clock rows.
+void recoverOrdinaryClocks(Iterable<String> sources, Set<String> dates,
+    Map<String, Set<({String on, String off})>> planned) {
+  final missing = dates.where((d) => planned[d]?.isNotEmpty != true).toSet();
+  final row = RegExp(r'\b(\d{2})/(\d{2})/(\d{4}|\d{2})\s*[=|:–-]?\s+'
+      r'((?:[01]\d|2[0-3]):[0-5]\d)\s+((?:[01]\d|2[0-3]):[0-5]\d)'
+      r'(?:\s+(\d{1,2}[.,]\d{2}))?\s*$');
+  for (final source in sources) {
+    for (final line in source.split('\n')) {
+      final m = row.firstMatch(line);
+      if (m == null || line.substring(0,m.start).contains('/')) continue;
+      final year = m[3]!.length == 2 ? '20' + m[3]! : m[3]!;
+      final date = [year,m[2]!,m[1]!].join('-');
+      if (!missing.contains(date)) continue;
+      final on = m[4]!, off = m[5]!;
+      final minutes = timesheetDuration(on,off);
+      if (minutes == 0 || (m[6] != null &&
+          (double.parse(m[6]!.replaceAll(',','.'))*60-minutes).abs() > 1)) continue;
+      planned.putIfAbsent(date, () => {}).add((on:on,off:off));
+    }
+  }
+}
