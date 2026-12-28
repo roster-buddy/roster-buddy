@@ -52,7 +52,7 @@ class _RosterSyncIndicatorState extends State<RosterSyncIndicator> {
       final button = Semantics(label: label, button: true, child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.controller.observer.navigator?.push<void>(DialogRoute<void>(context: widget.controller.observer.navigator!.context, builder: (context) => AlertDialog(title: Text(label), content: Text('Last successful sync: $last'), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))]))), child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: widget.inline ? 8 : 4),
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: widget.inline ? 8 : 4),
           child: SizedBox(width: 16, height: widget.inline ? 32 : 16, child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
             if (_showTime && !status.checking && !status.ok && status.last != null)
               Positioned(
