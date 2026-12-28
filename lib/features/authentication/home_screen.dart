@@ -349,7 +349,7 @@ Future<bool> _openAnnualLeaveRequestCancellationEmail({
 Widget _inlineJobCard(Duty duty, Future<JobCardMatch?> Function() load, JobCardService service) =>
     DayJobCardButton(
       key: ValueKey('${duty.date.toIso8601String()}|${duty.turnNumber}|${duty.bookOn}|${duty.bookOff}|${duty.isAmendedTurn}'),
-      loadMatch: load,
+      loadMatch: duty.isSpare ? () async => null : load,
       openMatch: (context, match) => openJobCardViewer(context, service, match),
     );
 
