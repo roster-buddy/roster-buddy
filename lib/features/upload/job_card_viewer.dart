@@ -81,7 +81,7 @@ class _DayJobCardButtonState extends State<DayJobCardButton> {
     final plan = _match?.jobCard.planType.name;
     return plan == null || plan == 'unknown'
         ? 'Open Job Card'
-        : 'Open ${plan.toUpperCase()} Job Card';
+        : 'Open Job Card (${plan.toUpperCase()})';
   }
 
   @override
@@ -110,7 +110,7 @@ class _JobCardViewer extends StatefulWidget {
 }
 
 class _JobCardViewerState extends State<_JobCardViewer> {
-  late Future<Uint8List> _image = _loadPage();
+  late Future<Uint8List> _image = _loadPage().timeout(const Duration(seconds: 25));
 
   Future<Uint8List> _loadPage() async {
     final bytes = await widget.service.downloadJobCard(widget.match);
@@ -141,7 +141,7 @@ class _JobCardViewerState extends State<_JobCardViewer> {
                 children: [
                   const Text('Could not open this job card.'),
                   TextButton(
-                    onPressed: () => setState(() => _image = _loadPage()),
+                    onPressed: () => setState(() => _image = _loadPage().timeout(const Duration(seconds: 25))),
                     child: const Text('Try again'),
                   ),
                 ],
@@ -151,7 +151,12 @@ class _JobCardViewerState extends State<_JobCardViewer> {
           return InteractiveViewer(
             maxScale: 5,
             child: Center(
-              child: Image.memory(snapshot.requireData, fit: BoxFit.contain),
+              child: Image.memory(snapshot.requireData, fit: BoxFit.contain,
+                errorBuilder: (context, error, stack) => Column(
+                  mainAxisSize: MainAxisSize.min, children: [
+                    const Text('Could not display this job card.'),
+                    TextButton(onPressed: () => setState(() => _image = _loadPage().timeout(const Duration(seconds: 25))), child: const Text('Try again')),
+                  ])),
             ),
           );
         },
