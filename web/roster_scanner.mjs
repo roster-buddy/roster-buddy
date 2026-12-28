@@ -1665,7 +1665,7 @@ export function cancelScan() {
   active?.cancel();
 }
 
-export async function scanDocument(bytes, name, isPdf, report = () => {}, retryUpsideDown = false, detailedDailyReport = false) {
+export async function scanDocument(bytes, name, isPdf, report = () => {}, retryUpsideDown = false, detailedDailyReport = false, timesheet = false) {
   if (active) throw new Error('A document is already being scanned.');
   if (!bytes.length) throw new Error('The selected document is empty.');
   if (bytes.length > 40 * 1024 * 1024) throw new Error('Choose a document smaller than 40 MB.');
@@ -1688,15 +1688,34 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
     if (isPdf || detailedDailyReport || retryUpsideDown) return result;
     const text = result.fullText;
     const dates = text.match(/\b\d{2}\/\d{2}\/\d{2,4}\b/g) || [];
-    if (dates.length < 3 || !(/\b(?:planned\s+time|actual\s+time|absences|attendances)\b/i.test(text) ||
-        (dates.length >= 7 && /\b(?:BH|ND|AL|RW|OW)\b/.test(text)))) return result;
+    if (!timesheet && (dates.length < 3 || !(/\b(?:planned\s+time|actual\s+time|absences|attendances)\b/i.test(text) ||
+        (dates.length >= 7 && /\b(?:BH|ND|AL|RW|OW)\b/.test(text))))) return result;
     const original = await imageCanvas(bytes, name, true);
     try {
       check();
       await session.worker.setParameters({tessedit_pageseg_mode: '6', preserve_interword_spaces: '0'});
-      const {data} = await session.worker.recognize(original, {}, {text:true});
+      const {data} = await session.worker.recognize(original, {}, {text:true, blocks:true});
       check();
       result.alternateText = data.text || '';
+      // A close reading of the dated rows keeps narrow type cells legible.
+      // Derive the crop from this image, never from a fixed phone size.
+      const anchors = normaliseRecognition(data).lines.filter(l => /\d{1,2}\/\d{1,2}\/\d{2}/.test(l.text));
+      if (anchors.length >= 4) {
+        const top = Math.max(0, Math.floor(Math.min(...anchors.map(l=>l.top))) - 90);
+        const end = Math.min(original.height, Math.ceil(Math.max(...anchors.map(l=>l.bottom))) + 90);
+        if (end > top && end - top < original.height * .85) {
+          const strip = document.createElement('canvas');
+          const scale = Math.min(2, 2600/original.width, Math.sqrt(4400000/(original.width*(end-top))));
+          strip.width = Math.round(original.width * scale);
+          strip.height = Math.round((end-top)*scale);
+          try {
+            strip.getContext('2d').drawImage(original,0,top,original.width,end-top,0,0,strip.width,strip.height);
+            const {data: focus} = await session.worker.recognize(strip, {}, {text:true});
+            check();
+            result.timesheetRows = focus.text || '';
+          } finally { strip.width = 1; strip.height = 1; }
+        }
+      }
       return result;
     } finally { original.width = 1; original.height = 1; }
   }
@@ -1741,7 +1760,7 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
   const work = async () => {
     if (!isPdf) {
       const worker = await ensureWorker();
-      const image = await imageCanvas(bytes, name);
+      const image = await imageCanvas(bytes, name, timesheet);
       if (retryUpsideDown) {
         const raw = document.createElement('canvas');
         raw.width=image.width;raw.height=image.height;
@@ -1782,7 +1801,7 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
           } finally { rotated.width = 1; rotated.height = 1; }
         } finally { image.width = 1; image.height = 1; raw.width=1;raw.height=1; }
       }
-      if (image.rosterPrepared && !detailedDailyReport) {
+      if (image.rosterPrepared && !detailedDailyReport && !timesheet) {
         await worker.setParameters({tessedit_pageseg_mode: '6'});
         return [await recognise(image, 1, 1)];
       }
