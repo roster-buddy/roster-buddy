@@ -21,6 +21,7 @@ class SmartScanResult {
     this.confidence,
     this.documentHeading = '',
     this.alternateText = '',
+    this.timesheetRows = '',
     this.additionalReadings = const [],
     this.baseRosterRecovery = '',
   });
@@ -29,6 +30,7 @@ class SmartScanResult {
   final double? confidence;
   final String fullText;
   final String alternateText;
+  final String timesheetRows;
   final List<String> additionalReadings;
   /// Private OCR evidence for recovery across pages of this one upload.
   final String baseRosterRecovery;
