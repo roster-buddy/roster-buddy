@@ -130,18 +130,21 @@ jobs:
             const url = new URL(request.url);
             if (!url.href.startsWith(scope)) return;
             if (request.mode === 'navigate') {
-              event.respondWith(fetch(request).catch(() =>
-                caches.open(CACHE).then(cache => cache.match(new URL('index.html', scope).href))));
+              event.respondWith(caches.open(CACHE).then(async cache => {
+                const saved = await cache.match(new URL('index.html', scope).href);
+                if (url.searchParams.has('retry')) {
+                  return fetch(request).catch(() => saved || Response.error());
+                }
+                return saved || fetch(request);
+              }));
               return;
             }
             const requestedBuild = url.searchParams.get('rb-build');
             if (requestedBuild && requestedBuild !== VERSION) return;
             url.search = '';
             if (!urls.has(url.href)) return;
-            // Explicitly versioned requests can use the matching immutable cache.
-            // Unversioned requests remain network-first to avoid mixing releases.
-            if (requestedBuild === VERSION && !url.searchParams.has('rb-retry') &&
-                !new URL(request.url).searchParams.has('rb-retry')) {
+            // Keep the cached launch page and its public assets on the same release.
+            if (!new URL(request.url).searchParams.has('rb-retry')) {
               event.respondWith(caches.open(CACHE).then(async cache =>
                 (await cache.match(url.href)) || fetch(request)));
             } else {
@@ -156,7 +159,8 @@ jobs:
           # Register independently of Flutter startup; never block online launch.
           index = index.replace('</body>', '''<script>
           if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('roster_offline_sw.js?rb-build=' + ''' + json.dumps(version) + ''')
+            navigator.serviceWorker.register('roster_offline_sw.js', {updateViaCache: 'none'})
+              .then(registration => registration.update())
               .catch(error => console.warn('Offline preparation failed', error));
           }
           </script></body>''')
