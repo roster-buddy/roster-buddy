@@ -1620,7 +1620,7 @@ function loadTesseract(base) {
   return tesseractLoading;
 }
 
-async function imageCanvas(bytes, name) {
+async function imageCanvas(bytes, name, original = false) {
   const url = URL.createObjectURL(new Blob([bytes]));
   try {
     const image = new Image();
@@ -1633,6 +1633,7 @@ async function imageCanvas(bytes, name) {
     ctx.fillStyle = 'white';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (original) return canvas;
     const raster = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const bounds = documentVerticalBounds(raster.data, canvas.width, canvas.height);
     const cropped = bounds.top + canvas.height - bounds.bottom;
@@ -1681,6 +1682,24 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
   });
   const check = () => { if (session.cancelled) throw new Error('Scan cancelled.'); };
   const base = new URL(VENDOR, document.baseURI);
+  // Preserve the original printed spacing for short absence codes. Keep
+  // this second reading separate from the positioned page evidence.
+  async function readTimesheet(result) {
+    if (isPdf || detailedDailyReport || retryUpsideDown) return result;
+    const text = result.fullText;
+    const dates = text.match(/\b\d{2}\/\d{2}\/\d{2,4}\b/g) || [];
+    if (dates.length < 3 || !(/\b(?:planned\s+time|actual\s+time|absences|attendances)\b/i.test(text) ||
+        (dates.length >= 7 && /\b(?:BH|ND|AL|RW|OW)\b/.test(text)))) return result;
+    const original = await imageCanvas(bytes, name, true);
+    try {
+      check();
+      await session.worker.setParameters({tessedit_pageseg_mode: '6', preserve_interword_spaces: '0'});
+      const {data} = await session.worker.recognize(original, {}, {text:true});
+      check();
+      result.alternateText = data.text || '';
+      return result;
+    } finally { original.width = 1; original.height = 1; }
+  }
   async function recognise(canvas, page, total) {
     check();
     try {
@@ -1689,7 +1708,8 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
       check();
       const result = normaliseRecognition(data);
       if (!result.fullText.trim()) throw new Error('No readable text was found on page ' + page + '. Try a clearer photo.');
-      return result;
+      canvas.width = 1; canvas.height = 1;
+      return await readTimesheet(result);
     } finally { canvas.width = 1; canvas.height = 1; }
   }
   const ensureWorker = async () => {
@@ -1783,6 +1803,7 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
             check();
             pageResult.alternateText = data.text || '';
           }
+          if (!dailyReport) await readTimesheet(pageResult);
           if (!detailedDailyReport && !needsDetailedRosterPass(pageResult.fullText)) return [pageResult];
           const first = Math.round(image.height * 0.16);
           const step = Math.round(image.width * 0.28);

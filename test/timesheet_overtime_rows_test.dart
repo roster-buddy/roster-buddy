@@ -6,6 +6,37 @@ import 'package:roster_buddy/features/pay/overtime_timesheet_section.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 
 void main() {
+  test('ND covers days off, including a rostered rest day within block leave', () {
+    expect(timesheetAbsenceMatches('ND', DutyType.unavailable, zeroTimes: true), isTrue);
+    bool matches(DutyType? underlying, {String remarks = 'Winter block annual leave'}) =>
+        timesheetAbsenceMatches('ND', DutyType.annualLeave, zeroTimes: true,
+            underlying: underlying, remarks: remarks);
+    expect(matches(DutyType.restDay), isTrue);
+    expect(matches(DutyType.working), isFalse);
+    expect(matches(null), isFalse);
+    expect(matches(DutyType.restDay, remarks: 'Floating annual leave'), isFalse);
+    expect(timesheetAbsenceMatches('ND', DutyType.restDay, zeroTimes: false), isFalse);
+  });
+
+  test('original-scale second reading recovers missed codes and Monday clocks', () {
+    const original = '''Friday 25/12/26 06:00 14:45 08.75 BH
+Monday 21/12/26 05:10 13:59 08.82
+Saturday 12/12/26 00:00 00:00 00.00 ND
+Friday 11/12/26 00:00 00:00 00.00 ND
+Wednesday 09/12/26 05:30 14:15 08.75 AL
+Tuesday 08/12/26 04:50 13:35 08.75 AL
+Monday 07/12/26 04:48 12:10 07.37 AL''';
+    final codes = timesheetDayCodes(['Friday 25/12/26 06:00 14:45 08.75', original]);
+    expect(codes['2026-12-25'], {'BH'});
+    for (final day in ['07','08','09']) {
+      expect(codes['2026-12-$day'], {'AL'});
+    }
+    for (final day in ['11','12']) {
+      expect(codes['2026-12-$day'], {'ND'});
+    }
+    expect(timesheetPlannedRows(original).elementAt(1),
+        (date:'2026-12-21', on:'05:10', off:'13:59'));
+  });
   test('four weeks, missing 21 December and out-of-order readings', () {
     final keys = List.generate(28, (i) => DateTime.utc(2026,11,29+i)
         .toIso8601String().substring(0,10));
