@@ -17,7 +17,17 @@ JobCardMatch _match() => JobCardMatch(
 );
 
 void main() {
-  testWidgets('job card search is lazy and leaves other actions usable', (tester) async {
+  testWidgets('missing card is automatically disabled', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DayJobCardButton(
+      loadMatch: () async => null,
+      openMatch: (_, _) async { fail('Missing card must not open'); },
+    ))));
+    await tester.pumpAndSettle();
+    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Job Card not available'));
+    expect(button.onPressed, isNull);
+  });
+
+  testWidgets('job card search is automatic and leaves other actions usable', (tester) async {
     final pending = Completer<JobCardMatch?>();
     var searches = 0;
     var opened = 0;
@@ -30,17 +40,18 @@ void main() {
       TextButton(onPressed: () => otherAction++, child: const Text('Roster history')),
     ]))));
     await tester.pump();
-    expect(searches, 0);
-    await tester.tap(find.text('Open Job Card'));
-    await tester.pump();
     expect(searches, 1);
     expect(find.text('Checking Job Card…'), findsOneWidget);
     await tester.tap(find.text('Roster history'));
     expect(otherAction, 1);
     pending.complete(_match());
     await tester.pumpAndSettle();
-    expect(opened, 1);
+    expect(opened, 0);
     expect(find.text('Open Job Card (LTP)'), findsOneWidget);
+    await tester.tap(find.text('Open Job Card (LTP)'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(searches, 1);
   });
 
   testWidgets('closing or changing days drops a pending job card result', (tester) async {
@@ -50,7 +61,6 @@ void main() {
       loadMatch: () => pending.future,
       openMatch: (_, _) async { opened++; },
     ))));
-    await tester.tap(find.text('Open Job Card'));
     await tester.pump();
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('Next day'))));
     pending.complete(_match());
@@ -67,13 +77,15 @@ void main() {
       loadMatch: () => ++searches == 1 ? pending.future : Future.value(_match()),
       openMatch: (_, _) async { opened++; },
     ))));
-    await tester.tap(find.text('Open Job Card'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 13));
     expect(find.text('Retry Job Card'), findsOneWidget);
     await tester.tap(find.text('Retry Job Card'));
     await tester.pumpAndSettle();
     expect(searches, 2);
+    expect(opened, 0);
+    await tester.tap(find.text('Open Job Card (LTP)'));
+    await tester.pumpAndSettle();
     expect(opened, 1);
     pending.complete(null);
     await tester.pump();
