@@ -36,6 +36,7 @@ class SmartScanEngine {
     void Function(String, double?)? onProgress,
     bool detailedDailyReport = false,
     bool baseRoster = false,
+    bool timesheet = false,
   }) async {
     _ensureSupported();
 
