@@ -119,10 +119,11 @@ jobs:
           const scope = self.registration.scope;
           const urls = new Set(ASSETS.map(p => new URL(p, scope).href));
           self.addEventListener('install', event => {
-            event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...urls].map(url => new Request(url, {cache: 'reload'})))));
+            event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...urls].map(url => new Request(url, {cache: 'reload'})))).then(() => self.skipWaiting()));
           });
           self.addEventListener('activate', event => {
-            event.waitUntil(self.clients.claim());
+            // Do not claim an already running release: its next navigation will use this worker.
+            event.waitUntil(Promise.resolve());
           });
           self.addEventListener('fetch', event => {
             const request = event.request;
