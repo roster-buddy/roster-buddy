@@ -67,6 +67,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   String? _scanSummary;
   bool _checkedScan = false;
   bool _uploaded = false;
+  String? _scanInfo;
   List<SmartScanResult>? _rescanned;
   Set<String> _recovered = {};
   List<TimesheetAttendanceRow> _payrollRows = [];
@@ -101,6 +102,32 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     );
   }
 
+  final _manualChecks = <String>{};
+
+  Future<void> _verifyOriginal(String date, String value) async {
+    final owner = widget.userId;
+    final original = _evidence;
+    final yes = await showDialog<bool>(context: context, builder: (ctx) =>
+      AlertDialog(title: Text(displayDate(DateTime.parse(date))),
+        content: Text('Check the original timesheet. Does it show $value on this date? This confirms only this comparison. Your roster and pay stay unchanged.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep for review')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Yes, I checked')),
+        ]));
+    if (yes != true || !mounted || owner != widget.userId ||
+        _scanning || !identical(original, _evidence)) return;
+    setState(() {
+      _manualChecks.add(date);
+      _unclearNormalDates.remove(date);
+      _matchedNormalDates.add(date);
+    });
+    try {
+      await _evidenceStore.removeVerified(original,{date});
+    } catch (_) {
+      if (mounted) _notice('Confirmed for this review only. Could not clear the saved alert.');
+    }
+  }
+
   Widget _normalDayCard(String date, {required bool matched}) {
     final rostered = _readPlanned[date];
     final duty = _scanDuties[date];
@@ -109,12 +136,22 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         const {'BH':'Bank holiday', 'ND':'No duties', 'AL':'Annual leave'}[c] ?? c).join(' / ');
     final leaveND = codes.length == 1 && codes.contains('ND') &&
         duty?.dutyType == DutyType.annualLeave;
+    final manual = _manualChecks.contains(date);
+    final check = !matched && _rosterChecked && duty != null && codes.isEmpty &&
+        (_evidence[date]?.planned.length ?? 0) <= 1
+        ? duty.dutyType == DutyType.annualLeave ? 'AL (annual leave)'
+        : duty.dutyType == DutyType.publicHoliday ? 'BH (bank holiday)'
+        : duty.dutyType.countsAsWorking && duty.hasTimes && rostered == null &&
+            dutyFinishedAt(duty, DateTime.now()) &&
+            !measurePayTurn(duty, _scanBase[date], _scanAllocated[date]).restDay &&
+            measurePayTurn(duty, _scanBase[date], _scanAllocated[date]).overtime == 0
+            ? '${_span(duty)} with no additional attendance' : null : null;
     final times = rostered == null ? 'Unclear scan' :
         '${rostered.on}–${rostered.off}';
     return TimesheetReviewCard(
       key: ValueKey('normal-$date'),
       date: DateTime.parse(date),
-      status: leaveND ? (matched ? 'No duties · day off during block leave'
+      status: manual ? 'Checked manually · ${_span(duty)}' : leaveND ? (matched ? 'No duties · day off during block leave'
           : 'No duties · check annual leave') : label != null ? (matched ? (label == 'No duties' ? 'No duties · matched' : '$label matches') : '$label · check roster')
           : matched ? 'Shift times match' : rostered == null ? 'Times unclear · check original' : 'Rostered times need checking',
       group: matched ? TimesheetReviewGroup.resolved : TimesheetReviewGroup.awaiting,
@@ -126,9 +163,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         if (label != null) Text('Timesheet: $label'),
         Text('Timesheet rostered: $times'),
         Text('Roster Buddy: ${_span(duty)}'),
+        if (check != null)
+          OutlinedButton(onPressed: _scanning ? null : () => _verifyOriginal(date, check),
+              child: Text('Check $check against original')),
         if (leaveND && !matched)
           Text('Base roster — ${_span(_scanBase[date])} · Allocation — ${_span(_scanAllocated[date])}'),
-        if (leaveND)
+        if (manual)
+          const Text('You confirmed this against the original sheet. The scan itself was incomplete.')
+        else if (leaveND)
           Text(matched ? 'The roster shows a day off within block leave. The sheet records no duties (ND).'
               : 'The sheet records no duties (ND). Check whether this was a day off or should have been recorded as annual leave (AL).')
         else
@@ -752,6 +794,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
 
   Future<void> _confirmPages(List<SmartScanResult> pages,
       List<_OvertimeEntry> pending) async {
+      _scanInfo = '${identical(pages, _rescanned) ? "Fresh rescan" : "Selected scan"} · '
+          '${pages.any((p) => p.timesheetRows.trim().isNotEmpty) ? "Table reading available" : "No enlarged table reading"}';
       final positionedRostered = [
         for (final page in pages) ...timesheetColumnRosteredRows(page),
       ];
@@ -799,6 +843,11 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       ]);
       _recovered = recoverTimesheetFields(pages.map((p) => p.timesheetRows),
           codes, plannedReadings);
+      recoverOrdinaryClocks([
+        for (final page in pages) ...[page.fullText, page.alternateText,
+          timesheetGeometryText(page), page.timesheetRows, ...page.additionalReadings],
+      ], codes.keys.where((d) => codes[d]!.isEmpty &&
+          !rows.any((r) => r.date == d)).toSet(), plannedReadings);
       final readDates = <String>{
         ...codes.keys,
         for (final row in rows) row.date,
@@ -980,6 +1029,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             '${unreadAttendanceDates.isEmpty ? '' : ' ${unreadAttendanceDates.length} dates need original-sheet verification.'}'
             '${rosterChecked ? '' : ' Roster lookup unavailable.'}';
       if (mounted) setState(() {
+        _manualChecks.clear();
         _uploaded = announce;
         _evidence = evidence;
         if (!rosterChecked && evidence.isNotEmpty) {
@@ -1109,6 +1159,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                 icon: const Icon(Icons.document_scanner_outlined),
                 label: const Text('Rescan original image or PDF'),
               ),
+            if (_checkedScan && _scanInfo != null) Text(_scanInfo!),
             if (_checkedScan && _recovered.isNotEmpty)
               Text('Enlarged scan recovered details for ${(_recovered.toList()..sort()).map((d) => displayDate(DateTime.parse(d))).join(", ")}.'),
           ] else if (!widget.actionsOnly && (pending.isNotEmpty || widget.showUploadWhenEmpty) &&

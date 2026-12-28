@@ -1665,6 +1665,57 @@ export function cancelScan() {
   active?.cancel();
 }
 
+
+// Match repeated printed type cells on this image only. Never use the
+// roster as evidence for a payroll code or copy a neighbouring date.
+export function repeatedSheetCodes(pixels, width, height, lines) {
+  const dates = [], labels = [];
+  for (const cell of lines) {
+    const date = cell.text.match(/\b\d{2}\/\d{2}\/(?:\d{4}|\d{2})\b/g);
+    const y = (cell.top + cell.bottom) / 2;
+    const h = cell.bottom - cell.top;
+    if (date?.length === 1 && h >= 7) dates.push({date: date[0], y, h});
+    const code = cell.text.trim().toUpperCase();
+    if (/^(AL|BH|ND)$/.test(code) && cell.left > width * .4) labels.push({...cell,code,y});
+  }
+  if (dates.length < 4 || labels.length < 2) return '';
+  const median = a => a.sort((a,b)=>a-b)[Math.floor(a.length/2)];
+  const size = median(dates.map(d=>d.h));
+  const x = median(labels.map(l=>l.left));
+  const right = median(labels.map(l=>l.right));
+  if (right-x < size*.8 || right-x > size*2.8) return '';
+  function signature(y) {
+    const left = Math.max(0,Math.floor(x-size*.38));
+    const stop = Math.min(width,Math.ceil(right+size*.55));
+    const rows = [];
+    for (let j=Math.max(0,Math.round(y-size*.75)); j<Math.min(height,Math.round(y+size*.75)); j++) {
+      let row = '';
+      for (let i=left;i<stop;i++) row += pixels[4*(j*width+i)] < 150 ? '1' : '0';
+      rows.push(row);
+    }
+    while (rows.length && !rows[0].includes('1')) rows.shift();
+    while (rows.length && !rows.at(-1).includes('1')) rows.pop();
+    if (rows.length < size*.55 || rows.length > size*1.2) return '';
+    return rows.join('/');
+  }
+  const known = new Map();
+  for (const l of labels) {
+    if (Math.abs(l.left-x)>size*.3) continue;
+    const sig = signature(l.y);
+    if (!sig) continue;
+    if (!known.has(sig)) known.set(sig,new Set());
+    known.get(sig).add(l.code);
+  }
+  const out = [];
+  for (const row of dates) {
+    if (dates.some(d=>d!==row && Math.abs(d.y-row.y)<size*.7)) continue;
+    const codes = known.get(signature(row.y));
+    if (codes?.size === 1 && !labels.some(l=>Math.abs(l.y-row.y)<size*.6))
+      out.push(row.date+' '+[...codes][0]);
+  }
+  return out.join('\n');
+}
+
 export async function scanDocument(bytes, name, isPdf, report = () => {}, retryUpsideDown = false, detailedDailyReport = false, timesheet = false) {
   if (active) throw new Error('A document is already being scanned.');
   if (!bytes.length) throw new Error('The selected document is empty.');
@@ -1699,7 +1750,11 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
       result.alternateText = data.text || '';
       // A close reading of the dated rows keeps narrow type cells legible.
       // Derive the crop from this image, never from a fixed phone size.
-      const anchors = normaliseRecognition(data).lines.filter(l => /\d{1,2}\/\d{1,2}\/\d{2}/.test(l.text));
+      const cells = normaliseRecognition(data).lines;
+      const copies = repeatedSheetCodes(original.getContext('2d').getImageData(0,0,original.width,original.height).data,
+          original.width,original.height,cells);
+      result.timesheetRows = copies;
+      const anchors = cells.filter(l => /\d{1,2}\/\d{1,2}\/\d{2}/.test(l.text));
       if (anchors.length >= 4) {
         const top = Math.max(0, Math.floor(Math.min(...anchors.map(l=>l.top))) - 90);
         const end = Math.min(original.height, Math.ceil(Math.max(...anchors.map(l=>l.bottom))) + 90);
@@ -1712,7 +1767,7 @@ export async function scanDocument(bytes, name, isPdf, report = () => {}, retryU
             strip.getContext('2d').drawImage(original,0,top,original.width,end-top,0,0,strip.width,strip.height);
             const {data: focus} = await session.worker.recognize(strip, {}, {text:true});
             check();
-            result.timesheetRows = focus.text || '';
+            result.timesheetRows = [copies, focus.text || ''].join('\n');
           } finally { strip.width = 1; strip.height = 1; }
         }
       }

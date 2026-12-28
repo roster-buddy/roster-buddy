@@ -6,6 +6,15 @@ import 'package:roster_buddy/features/pay/overtime_timesheet_section.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 
 void main() {
+  test('recover a two-clock shift but reject attendance and invalid totals', () {
+    final times = <String, Set<({String on, String off})>>{};
+    recoverOrdinaryClocks(['Monday 21/12/26 = 05:10 13:59',
+      '22/12/26 05:10 13:59 02.00', '23/12/26 05:10 13:59 RW 05:10 14:00',
+      '24/12/26 00:00 00:00'],
+      {'2026-12-21','2026-12-22','2026-12-23','2026-12-24'}, times);
+    expect(times.keys.single,'2026-12-21');
+    expect(times.values.single.single,(on:'05:10',off:'13:59'));
+  });
   test('ND covers days off, including a rostered rest day within block leave', () {
     expect(timesheetAbsenceMatches('ND', DutyType.unavailable, zeroTimes: true), isTrue);
     bool matches(DutyType? underlying, {String remarks = 'Winter block annual leave'}) =>
