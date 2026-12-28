@@ -1,12 +1,47 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 final rosterSyncStatus = ValueNotifier<({bool checking, bool ok, DateTime? last})>(
   (checking: false, ok: false, last: null),
 );
 
-class RosterSyncIndicator extends StatelessWidget {
+class RosterSyncIndicator extends StatefulWidget {
   const RosterSyncIndicator({super.key, required this.controller});
   final RosterNavigationController controller;
+  @override
+  State<RosterSyncIndicator> createState() => _RosterSyncIndicatorState();
+}
+
+class _RosterSyncIndicatorState extends State<RosterSyncIndicator> {
+  Timer? _hideTimer;
+  bool _showTime = false;
+  bool _wasFailed = false;
+  @override
+  void initState() {
+    super.initState();
+    rosterSyncStatus.addListener(_changed);
+  }
+  void _changed() {
+    final status = rosterSyncStatus.value;
+    final failed = !status.checking && !status.ok;
+    if (failed && !_wasFailed && status.last != null) {
+      _hideTimer?.cancel();
+      setState(() => _showTime = true);
+      _hideTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _showTime = false);
+      });
+    } else if (!failed && _showTime) {
+      _hideTimer?.cancel();
+      setState(() => _showTime = false);
+    }
+    _wasFailed = failed;
+  }
+  @override
+  void dispose() {
+    rosterSyncStatus.removeListener(_changed);
+    _hideTimer?.cancel();
+    super.dispose();
+  }
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: rosterSyncStatus,
@@ -15,9 +50,15 @@ class RosterSyncIndicator extends StatelessWidget {
       final last = status.last?.toLocal().toString().substring(0, 16) ?? 'Not yet confirmed';
       return Material(color: Theme.of(context).colorScheme.surface, child: SafeArea(bottom: false, child: Align(
         alignment: Alignment.centerRight,
-        child: Semantics(label: label, child: GestureDetector(onTap: () => controller.observer.navigator?.push<void>(DialogRoute<void>(context: controller.observer.navigator!.context, builder: (context) => AlertDialog(title: Text(label), content: Text('Last successful sync: $last'), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))]))), child: Padding(
+        child: Semantics(label: label, child: GestureDetector(onTap: () => widget.controller.observer.navigator?.push<void>(DialogRoute<void>(context: widget.controller.observer.navigator!.context, builder: (context) => AlertDialog(title: Text(label), content: Text('Last successful sync: $last'), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))]))), child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: status.checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.orange, strokeWidth: 2)) : Icon(Icons.circle, size: 16, color: status.ok ? Colors.green : Colors.red),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (_showTime && !status.checking && !status.ok && status.last != null) ...[
+              Text(status.last!.toLocal().toString().substring(11, 16), style: const TextStyle(fontSize: 12)),
+              const SizedBox(width: 6),
+            ],
+            if (status.checking) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.orange, strokeWidth: 2)) else Icon(Icons.circle, size: 16, color: status.ok ? Colors.green : Colors.red),
+          ]),
         ))),
       )));
     },
