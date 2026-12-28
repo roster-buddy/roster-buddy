@@ -1,5 +1,28 @@
 import 'package:flutter/material.dart';
 
+final rosterSyncStatus = ValueNotifier<({bool checking, bool ok, DateTime? last})>(
+  (checking: false, ok: false, last: null),
+);
+
+class RosterSyncIndicator extends StatelessWidget {
+  const RosterSyncIndicator({super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: rosterSyncStatus,
+    builder: (context, status, _) {
+      final label = status.checking ? 'Synchronising saved roster' : status.ok ? 'Saved roster up to date' : 'Roster sync not confirmed';
+      final last = status.last?.toLocal().toString().substring(0, 16) ?? 'Not yet confirmed';
+      return Material(color: Theme.of(context).colorScheme.surface, child: SafeArea(bottom: false, child: Align(
+        alignment: Alignment.centerRight,
+        child: Semantics(label: label, child: Tooltip(message: '$label\nLast successful sync: $last', child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: status.checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.orange, strokeWidth: 2)) : Icon(Icons.circle, size: 16, color: status.ok ? Colors.green : Colors.red),
+        ))),
+      )));
+    },
+  );
+}
+
 /// One tab bar outside the Navigator, so routes and modal sheets share it.
 class RosterNavigationController extends ChangeNotifier {
   RosterNavigationController() {
@@ -147,6 +170,7 @@ class RosterNavigationHost extends StatelessWidget {
         final showBar = controller.active && media.viewInsets.bottom == 0;
         final navMedia = showBar ? media.removePadding(removeBottom: true) : media;
         return Column(children: [
+          if (controller.active) const RosterSyncIndicator(),
           // Always retain the same Navigator ancestry and its route stack.
           Expanded(child: MediaQuery(data: navMedia, child: navigator!)),
           if (showBar) RosterNavigationBar(
