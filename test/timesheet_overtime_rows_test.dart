@@ -6,6 +6,21 @@ import 'package:roster_buddy/features/pay/overtime_timesheet_section.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 
 void main() {
+  test('block weeks allow every arrangement of four AL and two ND days', () {
+    var patterns = 0;
+    for (var first = 0; first < 5; first++) {
+      for (var second = first + 1; second < 6; second++) {
+        patterns++;
+        for (var day = 0; day < 6; day++) {
+          final off = day == first || day == second;
+          expect(timesheetAbsenceMatches(off ? 'ND' : 'AL', DutyType.annualLeave,
+              zeroTimes: off, remarks: 'Winter block annual leave'),
+              isTrue, reason: 'ND positions $first and $second, checking day $day');
+        }
+      }
+    }
+    expect(patterns, 15);
+  });
   test('recover a two-clock shift but reject attendance and invalid totals', () {
     final times = <String, Set<({String on, String off})>>{};
     recoverOrdinaryClocks(['Monday 21/12/26 = 05:10 13:59',
