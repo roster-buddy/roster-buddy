@@ -48,6 +48,7 @@ class SmartScanEngine {
         confidence: page.confidence,
         documentHeading: page.documentHeading,
         alternateText: page.alternateText,
+        timesheetRows: page.timesheetRows,
         additionalReadings: page.additionalReadings,
         baseRosterRecovery: page.baseRosterRecovery,
       );
@@ -111,7 +112,7 @@ class SmartScanEngine {
               fullText: page['fullText'] as String,
               baseRosterRecovery: (page['baseRosterRecovery'] as String?) ?? '',
               alternateText: (page['alternateText'] as String?) ?? '',
-              additionalReadings: [if (page['timesheetRows'] is String) page['timesheetRows'] as String],
+              timesheetRows: (page['timesheetRows'] as String?) ?? '',
               confidence: (page['confidence'] as num?)?.toDouble(),
               lines: (page['lines'] as List<dynamic>)
                   .map((dynamic value) {
