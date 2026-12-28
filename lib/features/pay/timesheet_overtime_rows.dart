@@ -266,3 +266,59 @@ DateTime followingTuesday(DateTime date) {
   final days = (DateTime.tuesday - date.weekday + 7) % 7;
   return DateTime(date.year, date.month, date.day + (days == 0 ? 7 : days));
 }
+
+/// Keep the date even if the hours column is unreadable. Never take a code
+/// from the next printed row. Multiple OCR readings can disagree.
+Map<String, Set<String>> timesheetDayCodes(Iterable<String> readings) {
+  final result = <String, Set<String>>{};
+  final datePattern = RegExp(r'\b(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4}|\d{2})\b');
+  final codePattern = RegExp(r'\b(AL|ND|BH)\b', caseSensitive: false);
+  for (final text in readings) {
+    for (final line in text.split('\n')) {
+      final dates = datePattern.allMatches(line).toList();
+      for (var i = 0; i < dates.length; i++) {
+        final m = dates[i];
+        final year = int.parse(m[3]!) + (m[3]!.length == 2 ? 2000 : 0);
+        final month = int.parse(m[2]!);
+        final day = int.parse(m[1]!);
+        final date = DateTime.utc(year, month, day);
+        if (date.day != day || date.month != month || year < 2000 || year > 2099) continue;
+        final row = line.substring(m.end, i + 1 < dates.length ? dates[i+1].start : line.length);
+        final weekday = RegExp(r'(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*$', caseSensitive: false)
+            .firstMatch(line.substring(0,m.start));
+        if (weekday == null && !RegExp(r'\d{1,2}:\d{2}').hasMatch(row) && !codePattern.hasMatch(row)
+            && line.trim() != m[0]) continue;
+        final key = date.toIso8601String().substring(0,10);
+        result.putIfAbsent(key, () => <String>{}).addAll(
+            codePattern.allMatches(row).map((code) => code[1]!.toUpperCase()));
+      }
+    }
+  }
+  return result;
+}
+
+/// Sunday-to-Saturday sheets. Missing days are display-only placeholders.
+List<String> timesheetCalendar(Iterable<String> keys) {
+  final days = keys.toSet();
+  final weeks = <DateTime,int>{};
+  for (final key in days) {
+    final date = DateTime.parse(key + 'T00:00:00Z');
+    final sunday = date.subtract(Duration(days: date.weekday % 7));
+    weeks[sunday] = (weeks[sunday] ?? 0) + 1;
+  }
+  // Two outer weeks three Sundays apart can bracket a poorly read
+  // four-week sheet. Fill even a wholly unread interior week for review.
+  final starts = weeks.keys.toList()..sort();
+  if (days.length >= 8 && starts.last.difference(starts.first).inDays == 21) {
+    for (var i = 0; i < 28; i++) {
+      days.add(starts.first.add(Duration(days:i)).toIso8601String().substring(0,10));
+    }
+  }
+  for (final week in weeks.entries) {
+    if (week.value < 4) continue;
+    for (var i = 0; i < 7; i++) {
+      days.add(week.key.add(Duration(days:i)).toIso8601String().substring(0,10));
+    }
+  }
+  return days.toList()..sort((a,b) => b.compareTo(a));
+}

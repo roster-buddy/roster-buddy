@@ -2,7 +2,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:roster_buddy/features/pay/timesheet_overtime_rows.dart';
 import 'package:roster_buddy/features/smart_scan/smart_scan_result.dart';
 
+import 'package:roster_buddy/features/pay/overtime_timesheet_section.dart';
+import 'package:roster_buddy/core/models/duty_type.dart';
+
 void main() {
+  test('four weeks, missing 21 December and out-of-order readings', () {
+    final keys = List.generate(28, (i) => DateTime.utc(2026,11,29+i)
+        .toIso8601String().substring(0,10));
+    final calendar = timesheetCalendar([...keys.skip(10), ...keys.take(10), keys.last]
+        .where((k) => k != '2026-12-21'));
+    expect(calendar, keys.reversed.toList());
+    expect(timesheetCalendar([for (final i in [1,2,3,15,16,17,18,19,20,23]) keys[i]]),
+        keys.reversed.toList());
+    expect(timesheetCalendar([keys.first]), [keys.first]);
+    final codes = timesheetDayCodes(['Monday 21/12/26 05:10 13:59\n'
+        'Saturday 26/12/26 06:16 15:22 09.10 BH\n'
+        'Sunday 20/12/26 00:00 00:00 00.00 ND\nThursday 10/12/26 07:00 15:45 08.75 AL']);
+    expect(codes['2026-12-21'], isEmpty);
+    expect(codes['2026-12-26'], {'BH'});
+    expect(codes['2026-12-20'], {'ND'});
+    expect(codes['2026-12-10'], {'AL'});
+    expect(timesheetAbsenceMatches('AL', DutyType.annualLeave, zeroTimes:false), isTrue);
+    expect(timesheetAbsenceMatches('BH', DutyType.publicHoliday, zeroTimes:false), isTrue);
+    expect(timesheetAbsenceMatches('ND', DutyType.restDay, zeroTimes:true), isTrue);
+    expect(timesheetAbsenceMatches('AL', DutyType.working, zeroTimes:false), isFalse);
+    expect(timesheetAbsenceMatches('ND', DutyType.working, zeroTimes:true), isFalse);
+  });
   test('reads explicit overtime and keeps both overnight clock times', () {
     final rows = timesheetOvertimeRows('''
 Monday 07/12/26 16:00 00:45 08.75 O 16:00 01:05 09.08

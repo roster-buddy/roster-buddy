@@ -18,6 +18,14 @@ import '../smart_scan/smart_scan_local_engine.dart';
 import '../smart_scan/smart_scan_page_text_reconstructor.dart';
 import '../smart_scan/smart_scan_result.dart';
 
+bool timesheetAbsenceMatches(String code, DutyType type, {required bool zeroTimes}) =>
+    switch (code) {
+      'AL' => type == DutyType.annualLeave,
+      'BH' => type == DutyType.publicHoliday,
+      'ND' => zeroTimes && (type == DutyType.restDay || type == DutyType.unavailable),
+      _ => false,
+    };
+
 class OvertimeTimesheetSection extends StatefulWidget {
   const OvertimeTimesheetSection({
     required this.userId,
@@ -54,6 +62,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   TimesheetEvidenceStore get _evidenceStore => TimesheetEvidenceStore(widget.userId);
   String? _scanSummary;
   bool _checkedScan = false;
+  bool _uploaded = false;
   List<TimesheetAttendanceRow> _payrollRows = [];
   Map<String, String> _payrollStatuses = {};
   Map<String, Duty> _scanBase = {};
@@ -89,21 +98,27 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   Widget _normalDayCard(String date, {required bool matched}) {
     final rostered = _readPlanned[date];
     final duty = _scanDuties[date];
+    final codes = _evidence[date]?.codes ?? <String>{};
+    final label = codes.isEmpty ? null : codes.map((c) =>
+        const {'BH':'Bank holiday', 'ND':'Non-working day', 'AL':'Annual leave'}[c] ?? c).join(' / ');
     final times = rostered == null ? 'Unclear scan' :
         '${rostered.on}–${rostered.off}';
     return TimesheetReviewCard(
       key: ValueKey('normal-$date'),
       date: DateTime.parse(date),
-      status: matched ? 'Shift times match' : 'Rostered times need checking',
+      status: label != null ? (matched ? '$label matches' : '$label · check roster')
+          : matched ? 'Shift times match' : rostered == null ? 'Times unclear · check original' : 'Rostered times need checking',
       group: matched ? TimesheetReviewGroup.resolved : TimesheetReviewGroup.awaiting,
       comparisons: matched ? const [] : [
-        (label: 'Timesheet', value: times),
+        (label: 'Timesheet', value: label ?? times),
         (label: 'Roster Buddy', value: _span(duty)),
       ],
       details: [
+        if (label != null) Text('Timesheet: $label'),
         Text('Timesheet rostered: $times'),
         Text('Roster Buddy: ${_span(duty)}'),
-        Text(matched ? 'Shift times match; payroll payment has not been verified.'
+        Text(matched && label != null ? 'Absence code matches the roster.'
+            : matched ? 'Shift times match; payroll payment has not been verified.'
             : 'Check the original sheet and roster. No payroll discrepancy has been established.'),
       ],
     );
@@ -502,6 +517,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       _rosterChecked = false;
       _unreadAttendanceDates = [];
       _matchedSpareDates = [];
+      _matchedNormalDates = [];
+      _unclearNormalDates = [];
       _readPlanned = {};
       if (reload) _entries = _load();
     });
@@ -749,7 +766,13 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           }
         }
       }
+      final codes = timesheetDayCodes([
+        for (final page in pages) ...[page.fullText, timesheetGeometryText(page),
+          SmartScanPageTextReconstructor.reconstruct(page), page.alternateText,
+          ...page.additionalReadings],
+      ]);
       final readDates = <String>{
+        ...codes.keys,
         for (final row in rows) row.date,
         ...plannedReadings.keys,
         for (final page in pages) ...timesheetReadDates(page.fullText),
@@ -760,7 +783,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final incoming = <String, TimesheetDayEvidence>{
         for (final date in readDates) date: TimesheetDayEvidence(
           rows.where((row) => row.date == date).toList(),
-          plannedReadings[date] ?? <PlannedTimes>{}),
+          plannedReadings[date] ?? <PlannedTimes>{}, codes[date] ?? <String>{}),
       };
       try {
         await _evidenceStore.merge(incoming);
@@ -808,7 +831,20 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               unclearNormalDates.add(date);
               continue;
             }
-            if (!dutyFinishedAt(duty, DateTime.now())) continue;
+            final codes = evidence[date]!.codes;
+            if (codes.isNotEmpty) {
+              final times = plannedReadings[date]!;
+              final compatible = codes.length == 1 && times.length <= 1 &&
+                  timesheetAbsenceMatches(codes.single, duty.dutyType,
+                    zeroTimes: times.length == 1 && times.single.on == '00:00' &&
+                        times.single.off == '00:00');
+              (compatible ? matchedNormalDates : unclearNormalDates).add(date);
+              continue;
+            }
+            if (!duty.dutyType.countsAsWorking || !dutyFinishedAt(duty, DateTime.now())) {
+              unclearNormalDates.add(date);
+              continue;
+            }
             final pay = measurePayTurn(duty, base[date], allocated[date]);
             final readings = plannedReadings[date];
             if (readings != null && readings.length == 1 &&
@@ -835,7 +871,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           unclearNormalDates.sort((a, b) => b.compareTo(a));
           for (final row in rows) {
             final id = _rowId(row);
-            if (rows.where((other) => other.date == row.date).length > 1) {
+            if (evidence[row.date]!.codes.isNotEmpty ||
+                rows.where((other) => other.date == row.date).length > 1) {
               statuses[id] = 'Conflicting scan readings — check original';
               continue;
             }
@@ -878,6 +915,9 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           unclearNormalDates.clear();
         }
       }
+      if (!rosterChecked) {
+        unclearNormalDates.addAll(dates.where((d) => !rows.any((r) => r.date == d)));
+      }
       if (rosterChecked) {
         for (final entry in pending) {
           if (!mounted) return;
@@ -909,6 +949,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             '${unreadAttendanceDates.isEmpty ? '' : ' ${unreadAttendanceDates.length} dates need original-sheet verification.'}'
             '${rosterChecked ? '' : ' Roster lookup unavailable.'}';
       if (mounted) setState(() {
+        _uploaded = announce;
         _evidence = evidence;
         if (!rosterChecked && evidence.isNotEmpty) {
           _savedReviewError ??= 'Roster comparison unavailable. Saved timesheet checks have been retained. Tap to retry.';
@@ -967,6 +1008,30 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       final needsAction = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.action).toList();
       final awaiting = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.awaiting).toList();
       final resolved = _payrollRows.where((row) => _group(row) == TimesheetReviewGroup.resolved).toList();
+      final calendar = _uploaded && _checkedScan && !widget.actionsOnly
+          ? timesheetCalendar(_evidence.keys) : <String>[];
+      final resolvedDates = {...resolved.map((r) => r.date), ..._matchedNormalDates, ..._matchedSpareDates};
+      final actionDates = needsAction.map((r) => r.date).toSet();
+      Widget dayCard(String date) {
+        final local = localFor(date);
+        final rows = _payrollRows.where((r) => r.date == date).toList();
+        if (rows.length == 1) return _comparisonCard(rows.single, local);
+        if (_matchedSpareDates.contains(date)) return _matchedSpareCard(date);
+        if (_unreadAttendanceDates.contains(date)) return _unreadAttendanceCard(date, local);
+        if (rows.isEmpty && _evidence.containsKey(date)) {
+          return _normalDayCard(date, matched: _matchedNormalDates.contains(date));
+        }
+        return TimesheetReviewCard(
+          key: ValueKey('gap-$date'), date: DateTime.parse(date),
+          status: rows.isEmpty ? 'Date unread · check original' : 'Conflicting scan readings',
+          group: TimesheetReviewGroup.awaiting, comparisons: const [],
+          details: [
+            if (rows.isEmpty) const Text('No row was read for this date. Check the sheet or upload a clearer copy.'),
+            for (final row in rows) Text(_payrollText(row)),
+            Text(_rosterText(date)),
+            for (final entry in local) _localReviewButton(entry),
+          ]);
+      }
       if (!showTimesheetReview(actionsOnly: widget.actionsOnly,
           discrepancies: needsAction.length, awaiting: awaiting.length + _unreadAttendanceDates.length,
           pendingLocal: unmatchedLocal.length,
@@ -1000,7 +1065,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           ),
           if (widget.initialScanPages != null) ...[
             if (_scanning) const Text('Checking selected timesheet…'),
-            if (_scanSummary != null && (!_checkedScan || !_rosterChecked || _payrollRows.isEmpty)) Text(_scanSummary!),
+            if (_scanSummary != null && calendar.isEmpty) Text(_scanSummary!),
             OutlinedButton.icon(
               onPressed: _scanning || _updatingDates.isNotEmpty ? null : () => _checkSelectedPages(reload: true),
               icon: const Icon(Icons.refresh),
@@ -1023,6 +1088,14 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             const ListTile(title: Text('No locally recorded overtime awaiting confirmation.')),
           if (_checkedScan || pending.isNotEmpty) ...[
             const SizedBox(height: 8),
+            if (calendar.isNotEmpty) ...[
+              Text('${calendar.length} dates · ${resolvedDates.length} matched · '
+                  '${actionDates.length} discrepancies · '
+                  '${calendar.length - resolvedDates.length - actionDates.length} to check',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              for (final date in calendar) dayCard(date),
+            ] else ...[
             if (!widget.actionsOnly || needsAction.isNotEmpty) TimesheetReviewSection(
               key: const ValueKey('action'),
               group: TimesheetReviewGroup.action,
@@ -1072,6 +1145,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
                 for (final date in _matchedNormalDates) _normalDayCard(date, matched: true),
               ],
             ),
+            ],
             if (_discrepancies.isNotEmpty) ...[
               const SizedBox(height: 8),
               SizedBox(width: double.infinity, child: FilledButton.icon(
