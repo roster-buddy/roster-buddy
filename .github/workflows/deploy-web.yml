@@ -110,6 +110,50 @@ jobs:
               index = index.replace(reference, f'src="{name}?rb-build={version}"')
           index_file.write_text(index)
 
+          # Cache only public release assets, never authenticated API responses.
+          import json
+          assets = sorted(p.relative_to(root).as_posix() for p in root.rglob('*')
+                          if p.is_file() and p.name not in ('flutter_service_worker.js', 'roster_push_sw.js'))
+          worker = r"""
+          const CACHE = 'roster-shell-' + VERSION;
+          const scope = self.registration.scope;
+          const urls = new Set(ASSETS.map(p => new URL(p, scope).href));
+          self.addEventListener('install', event => {
+            event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...urls])));
+          });
+          self.addEventListener('activate', event => {
+            event.waitUntil(self.clients.claim());
+          });
+          self.addEventListener('fetch', event => {
+            const request = event.request;
+            if (request.method !== 'GET') return;
+            const url = new URL(request.url);
+            if (!url.href.startsWith(scope)) return;
+            if (request.mode === 'navigate') {
+              event.respondWith(fetch(request).catch(() =>
+                caches.open(CACHE).then(cache => cache.match(new URL('index.html', scope).href))));
+              return;
+            }
+            const requestedBuild = url.searchParams.get('rb-build');
+            if (requestedBuild && requestedBuild !== VERSION) return;
+            url.search = '';
+            if (!urls.has(url.href)) return;
+            event.respondWith(fetch(request).catch(() =>
+              caches.open(CACHE).then(cache => cache.match(url.href))));
+          });
+          """
+          (root / 'roster_offline_sw.js').write_text(
+              'const VERSION = ' + json.dumps(version) + ';\n' +
+              'const ASSETS = ' + json.dumps(assets) + ';\n' + worker)
+          # Register independently of Flutter startup; never block online launch.
+          index = index.replace('</body>', '''<script>
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('roster_offline_sw.js?rb-build=' + ''' + json.dumps(version) + ''')
+              .catch(error => console.warn('Offline preparation failed', error));
+          }
+          </script></body>''')
+          index_file.write_text(index)
+
           # Serve cached launch pages from the two releases that preceded this fix.
           legacy_releases = (
               '83448e9fc8f9b924759f36bc089c6f4a263d4dd7',
