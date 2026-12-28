@@ -24,6 +24,22 @@ class SessionStartup extends StatefulWidget {
 
 class _SessionStartupState extends State<SessionStartup> {
   late Future<Widget> _destination;
+  bool _reconnecting = false;
+
+  Future<void> _reconnect() async {
+    if (_reconnecting || !mounted) return;
+    _reconnecting = true;
+    try {
+      final next = await _load();
+      if (mounted && next is! _OfflineRosterScreen) {
+        setState(() => _destination = Future.value(next));
+      }
+    } catch (_) {
+      // Keep the saved screen visible during a failed reconnect.
+    } finally {
+      _reconnecting = false;
+    }
+  }
 
   @override
   void initState() {
@@ -65,9 +81,7 @@ class _SessionStartupState extends State<SessionStartup> {
       if (client.auth.currentUser?.id != userId) rethrow;
       final saved = await _readOfflineRoster(userId);
       if (saved == null) rethrow;
-      return _OfflineRosterScreen(snapshot: saved, onRetry: () {
-        if (mounted) setState(() { _destination = _load(); });
-      });
+      return _OfflineRosterScreen(snapshot: saved, onRetry: _reconnect);
     }
   }
 
@@ -155,7 +169,7 @@ Future<Map<String, dynamic>?> _readOfflineRoster(String userId) async {
 class _OfflineRosterScreen extends StatefulWidget {
   const _OfflineRosterScreen({required this.snapshot, required this.onRetry});
   final Map<String, dynamic> snapshot;
-  final VoidCallback onRetry;
+  final Future<void> Function() onRetry;
   @override
   State<_OfflineRosterScreen> createState() => _OfflineRosterScreenState();
 }
@@ -166,9 +180,22 @@ class _OfflineRosterScreenState extends State<_OfflineRosterScreen> {
   int tab = 0;
   bool showTime = true;
   Timer? timer;
+  Timer? reconnectTimer;
+  bool checking = false;
+
+  Future<void> reconnect() async {
+    if (checking || !mounted) return;
+    setState(() => checking = true);
+    try {
+      await widget.onRetry();
+    } finally {
+      if (mounted) setState(() => checking = false);
+    }
+  }
   @override
   void initState() {
     super.initState();
+    reconnectTimer = Timer.periodic(const Duration(seconds: 20), (_) => unawaited(reconnect()));
     timer = Timer(const Duration(seconds: 5), () {
       if (mounted) setState(() => showTime = false);
     });
@@ -176,6 +203,7 @@ class _OfflineRosterScreenState extends State<_OfflineRosterScreen> {
   @override
   void dispose() {
     timer?.cancel();
+    reconnectTimer?.cancel();
     super.dispose();
   }
   String keyFor(DateTime d) => d.toIso8601String().substring(0,10);
@@ -227,9 +255,9 @@ class _OfflineRosterScreenState extends State<_OfflineRosterScreen> {
         if (showTime) Center(child: Text(checked.toString().substring(11,16))),
         IconButton(
           tooltip: 'Offline – last successful check',
-          icon: const Icon(Icons.circle, color: Colors.red, size: 16),
+          icon: checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.orange)) : const Icon(Icons.circle, color: Colors.red, size: 16),
           onPressed: () => showDialog<void>(context: context, builder: (context) =>
-            AlertDialog(title: const Text('Offline'), content: Text('Last checked: ${checked.toString().substring(0,16)}'),
+            AlertDialog(title: Text(checking ? 'Checking connection' : 'Offline'), content: Text('Last checked: ${checked.toString().substring(0,16)}'),
               actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))])),
         ),
       ]),
@@ -270,7 +298,7 @@ class _OfflineRosterScreenState extends State<_OfflineRosterScreen> {
             }),
           dutyCard(selected),
         ],
-        TextButton(onPressed: widget.onRetry, child: const Text('Reconnect')),
+        TextButton(onPressed: checking ? null : reconnect, child: Text(checking ? 'Checking connection…' : 'Reconnect')),
       ]),
       bottomNavigationBar: NavigationBar(selectedIndex: tab, onDestinationSelected: (value) => setState(() => tab = value),
         destinations: const [
