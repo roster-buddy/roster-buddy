@@ -6,6 +6,21 @@ import 'package:roster_buddy/features/pay/overtime_timesheet_section.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 
 void main() {
+  test('block weeks allow every arrangement of four AL and two ND days', () {
+    var patterns = 0;
+    for (var first = 0; first < 5; first++) {
+      for (var second = first + 1; second < 6; second++) {
+        patterns++;
+        for (var day = 0; day < 6; day++) {
+          final off = day == first || day == second;
+          expect(timesheetAbsenceMatches(off ? 'ND' : 'AL', DutyType.annualLeave,
+              zeroTimes: off, remarks: 'Winter block annual leave'),
+              isTrue, reason: 'ND positions $first and $second, checking day $day');
+        }
+      }
+    }
+    expect(patterns, 15);
+  });
   test('recover a two-clock shift but reject attendance and invalid totals', () {
     final times = <String, Set<({String on, String off})>>{};
     recoverOrdinaryClocks(['Monday 21/12/26 = 05:10 13:59',
@@ -15,15 +30,25 @@ void main() {
     expect(times.keys.single,'2026-12-21');
     expect(times.values.single.single,(on:'05:10',off:'13:59'));
   });
-  test('ND covers days off, including a rostered rest day within block leave', () {
+  test('December block week covers four AL days and two ND days despite base shifts', () {
+    const week = ['AL','AL','AL','AL','ND','ND'];
+    for (var i = 0; i < week.length; i++) {
+      expect(timesheetAbsenceMatches(week[i], DutyType.annualLeave,
+          zeroTimes: i >= 4, remarks: 'Winter block annual leave'),
+          isTrue, reason: 'December ${7+i}');
+    }
+    for (final label in ['AW', 'Summer block annual leave – first week',
+        'Winter block annual leave – Moved block annual leave']) {
+      expect(timesheetAbsenceMatches('ND', DutyType.annualLeave,
+          zeroTimes: true, remarks: label), isTrue);
+    }
+    for (final label in [null, 'Floating annual leave', 'Floating annual leave – block leave']) {
+      expect(timesheetAbsenceMatches('ND', DutyType.annualLeave,
+          zeroTimes: true, remarks: label), isFalse);
+    }
+    expect(timesheetAbsenceMatches('ND', DutyType.annualLeave,
+        zeroTimes: false, remarks: 'Winter block annual leave'), isFalse);
     expect(timesheetAbsenceMatches('ND', DutyType.unavailable, zeroTimes: true), isTrue);
-    bool matches(DutyType? underlying, {String remarks = 'Winter block annual leave'}) =>
-        timesheetAbsenceMatches('ND', DutyType.annualLeave, zeroTimes: true,
-            underlying: underlying, remarks: remarks);
-    expect(matches(DutyType.restDay), isTrue);
-    expect(matches(DutyType.working), isFalse);
-    expect(matches(null), isFalse);
-    expect(matches(DutyType.restDay, remarks: 'Floating annual leave'), isFalse);
     expect(timesheetAbsenceMatches('ND', DutyType.restDay, zeroTimes: false), isFalse);
   });
 

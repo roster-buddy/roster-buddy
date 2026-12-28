@@ -19,16 +19,24 @@ import '../smart_scan/smart_scan_page_text_reconstructor.dart';
 import '../smart_scan/smart_scan_result.dart';
 
 bool timesheetAbsenceMatches(String code, DutyType type, {required bool zeroTimes,
-    String? remarks, DutyType? underlying}) =>
+    String? remarks}) =>
     switch (code) {
       'AL' => type == DutyType.annualLeave,
       'BH' => type == DutyType.publicHoliday,
       'ND' => zeroTimes && (type == DutyType.restDay || type == DutyType.unavailable ||
           (type == DutyType.annualLeave &&
-              (remarks ?? '').toLowerCase().contains('block annual leave') &&
-              (underlying == DutyType.restDay || underlying == DutyType.unavailable))),
+              isTimesheetBlockLeave(remarks))),
       _ => false,
     };
+
+// Block leave covers the whole week. Payroll shows AL on the four duty
+// days and ND on days off, irrespective of the original base shifts.
+bool isTimesheetBlockLeave(String? remarks) {
+  final label = (remarks ?? '').trim().toLowerCase();
+  if (label.contains('floating')) return false;
+  return label.contains('block annual leave') || label.contains('block leave') ||
+      label == 'aw';
+}
 
 class OvertimeTimesheetSection extends StatefulWidget {
   const OvertimeTimesheetSection({
@@ -151,7 +159,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     return TimesheetReviewCard(
       key: ValueKey('normal-$date'),
       date: DateTime.parse(date),
-      status: manual ? 'Checked manually · ${_span(duty)}' : leaveND ? (matched ? 'No duties · day off during block leave'
+      status: manual ? 'Checked manually · ${_span(duty)}' : leaveND ? (matched ? 'Block leave · no duties'
           : 'No duties · check annual leave') : label != null ? (matched ? (label == 'No duties' ? 'No duties · matched' : '$label matches') : '$label · check roster')
           : matched ? 'Shift times match' : rostered == null ? 'Times unclear · check original' : 'Rostered times need checking',
       group: matched ? TimesheetReviewGroup.resolved : TimesheetReviewGroup.awaiting,
@@ -171,7 +179,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         if (manual)
           const Text('You confirmed this against the original sheet. The scan itself was incomplete.')
         else if (leaveND)
-          Text(matched ? 'The roster shows a day off within block leave. The sheet records no duties (ND).'
+          Text(matched ? 'Roster Buddy covers the whole block week. Payroll records annual leave on the four duty days and no duties (ND) on days off.'
               : 'The sheet records no duties (ND). Check whether this was a day off or should have been recorded as annual leave (AL).')
         else
         Text(matched && label != null ? 'Absence code matches the roster.'
@@ -913,8 +921,6 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               final times = plannedReadings[date]!;
               final compatible = codes.length == 1 && times.length <= 1 &&
                   timesheetAbsenceMatches(codes.single, duty.dutyType,
-                    underlying: allocated[date]?.dutyType == DutyType.annualLeave
-                        ? base[date]?.dutyType : (allocated[date] ?? base[date])?.dutyType,
                     remarks: duty.remarks,
                     zeroTimes: times.length == 1 && times.single.on == '00:00' &&
                         times.single.off == '00:00');
