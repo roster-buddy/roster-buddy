@@ -880,6 +880,35 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       await _compareEvidence(incoming, pending);
   }
 
+  // A complete Monday–Saturday leave pattern is independent of base turns.
+  bool _hasCompleteLeaveWeek(String date,
+      Map<String, TimesheetDayEvidence> evidence, Map<String, Duty> duties) {
+    final day = DateTime.parse(date);
+    if (day.weekday == DateTime.sunday) return false;
+    final monday = day.subtract(Duration(days: day.weekday - 1));
+    var al = 0;
+    var nd = 0;
+    for (var i = 0; i < 6; i++) {
+      final key = payDateKey(monday.add(Duration(days: i)));
+      final duty = duties[key];
+      final scan = evidence[key];
+      if (duty == null || duty.dutyType != DutyType.annualLeave ||
+          (duty.remarks ?? '').toLowerCase().contains('floating') ||
+          scan == null || scan.rows.isNotEmpty || scan.codes.length != 1) {
+        return false;
+      }
+      if (scan.codes.single == 'AL') {
+        al++;
+      } else if (scan.codes.single == 'ND' && scan.planned.every(
+          (t) => t.on == '00:00' && t.off == '00:00')) {
+        nd++;
+      } else {
+        return false;
+      }
+    }
+    return al == 4 && nd == 2;
+  }
+
   Future<void> _compareEvidence(Map<String, TimesheetDayEvidence> evidence,
       List<_OvertimeEntry> pending, {bool announce = true}) async {
       final rows = mergeTimesheetRows(evidence.values.expand((day) => day.rows));
@@ -924,7 +953,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               // ambiguous. Actual attendance rows are handled separately.
               final compatible = codes.length == 1 &&
                   timesheetAbsenceMatches(codes.single, duty.dutyType,
-                    remarks: duty.remarks,
+                    remarks: duty.dutyType == DutyType.annualLeave &&
+                        codes.single == 'ND' &&
+                        _hasCompleteLeaveWeek(date, evidence, duties)
+                        ? 'block annual leave' : duty.remarks,
                     zeroTimes: times.isEmpty || times.every((t) =>
                         t.on == '00:00' && t.off == '00:00'));
               (compatible ? matchedNormalDates : unclearNormalDates).add(date);
