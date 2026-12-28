@@ -12,6 +12,7 @@ external JSPromise<JSString> _scanDocument(
   JSFunction progress,
   JSBoolean retryUpsideDown,
   JSBoolean detailedDailyReport,
+  JSBoolean timesheet,
 );
 
 @JS('rosterRecoverBaseRosterPages')
@@ -47,6 +48,7 @@ class SmartScanEngine {
         confidence: page.confidence,
         documentHeading: page.documentHeading,
         alternateText: page.alternateText,
+        timesheetRows: page.timesheetRows,
         additionalReadings: page.additionalReadings,
         baseRosterRecovery: page.baseRosterRecovery,
       );
@@ -59,9 +61,10 @@ class SmartScanEngine {
     void Function(String, double?)? onProgress,
     bool detailedDailyReport = false,
     bool baseRoster = false,
+    bool timesheet = false,
   }) async => (await _recognise(
     bytes, fileName, false, onProgress, retryUpsideDown: baseRoster,
-    detailedDailyReport: detailedDailyReport,
+    detailedDailyReport: detailedDailyReport, timesheet: timesheet,
   )).single;
 
   static Future<List<SmartScanResult>> recognisePdf({
@@ -82,7 +85,7 @@ class SmartScanEngine {
     String name,
     bool pdf,
     void Function(String, double?)? onProgress,
-    {bool retryUpsideDown = false, bool detailedDailyReport = false}
+    {bool retryUpsideDown = false, bool detailedDailyReport = false, bool timesheet = false}
   ) async {
     try {
       final encoded = await _scanDocument(
@@ -95,6 +98,7 @@ class SmartScanEngine {
         }).toJS,
         retryUpsideDown.toJS,
         detailedDailyReport.toJS,
+        timesheet.toJS,
       ).toDart;
       final decoded = jsonDecode(encoded.toDart);
       if (decoded is Map<String, dynamic>) {
@@ -108,6 +112,7 @@ class SmartScanEngine {
               fullText: page['fullText'] as String,
               baseRosterRecovery: (page['baseRosterRecovery'] as String?) ?? '',
               alternateText: (page['alternateText'] as String?) ?? '',
+              timesheetRows: (page['timesheetRows'] as String?) ?? '',
               confidence: (page['confidence'] as num?)?.toDouble(),
               lines: (page['lines'] as List<dynamic>)
                   .map((dynamic value) {

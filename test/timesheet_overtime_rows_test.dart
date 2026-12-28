@@ -26,6 +26,18 @@ Friday 11/12/26 00:00 00:00 00.00 ND
 Wednesday 09/12/26 05:30 14:15 08.75 AL
 Tuesday 08/12/26 04:50 13:35 08.75 AL
 Monday 07/12/26 04:48 12:10 07.37 AL''';
+    final missing = timesheetDayCodes([original.replaceAll(' AL', '').replaceAll(' BH', '')]);
+    final planned = <String, Set<({String on, String off})>>{
+      '2026-12-25': {(on:'06:00', off:'14:45')},
+    };
+    final dates = recoverTimesheetFields([original], missing, planned);
+    expect(dates, containsAll(['2026-12-07','2026-12-08','2026-12-09',
+        '2026-12-21','2026-12-25']));
+    expect(planned['2026-12-21']!.single, (on:'05:10',off:'13:59'));
+    expect(missing['2026-12-25'], {'BH'});
+    expect(missing['2026-12-08'], {'AL'});
+    recoverTimesheetFields(['08/12/26 04:50 13:35 08.75 ND'], missing, planned);
+    expect(missing['2026-12-08'], {'AL','ND'});
     final codes = timesheetDayCodes(['Friday 25/12/26 06:00 14:45 08.75', original]);
     expect(codes['2026-12-25'], {'BH'});
     for (final day in ['07','08','09']) {

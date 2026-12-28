@@ -322,3 +322,27 @@ List<String> timesheetCalendar(Iterable<String> keys) {
   }
   return days.toList()..sort((a,b) => b.compareTo(a));
 }
+
+/// Use a second reading only to fill missing fields. Conflicts remain visible.
+Set<String> recoverTimesheetFields(Iterable<String> tables,
+    Map<String, Set<String>> codes,
+    Map<String, Set<({String on, String off})>> planned) {
+  final recovered = <String>{};
+  for (final table in tables) {
+    for (final item in timesheetDayCodes([table]).entries) {
+      if (!codes.containsKey(item.key) || item.value.isEmpty) continue;
+      if (codes[item.key]!.isEmpty) recovered.add(item.key);
+      codes[item.key]!.addAll(item.value);
+    }
+    for (final row in timesheetPlannedRows(table)) {
+      if (!codes.containsKey(row.date) || planned[row.date]?.isNotEmpty == true) continue;
+      final candidates = timesheetPlannedRows(table).where((r) => r.date == row.date)
+          .map((r) => (on: r.on, off: r.off)).toSet();
+      if (candidates.length == 1) {
+        planned[row.date] = candidates;
+        recovered.add(row.date);
+      }
+    }
+  }
+  return recovered;
+}

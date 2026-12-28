@@ -67,6 +67,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   String? _scanSummary;
   bool _checkedScan = false;
   bool _uploaded = false;
+  List<SmartScanResult>? _rescanned;
+  Set<String> _recovered = {};
   List<TimesheetAttendanceRow> _payrollRows = [];
   Map<String, String> _payrollStatuses = {};
   Map<String, Duty> _scanBase = {};
@@ -113,7 +115,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       key: ValueKey('normal-$date'),
       date: DateTime.parse(date),
       status: leaveND ? (matched ? 'No duties · day off during block leave'
-          : 'No duties · check annual leave') : label != null ? (matched ? '$label matches' : '$label · check roster')
+          : 'No duties · check annual leave') : label != null ? (matched ? (label == 'No duties' ? 'No duties · matched' : '$label matches') : '$label · check roster')
           : matched ? 'Shift times match' : rostered == null ? 'Times unclear · check original' : 'Rostered times need checking',
       group: matched ? TimesheetReviewGroup.resolved : TimesheetReviewGroup.awaiting,
       comparisons: matched ? const [] : [
@@ -124,6 +126,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
         if (label != null) Text('Timesheet: $label'),
         Text('Timesheet rostered: $times'),
         Text('Roster Buddy: ${_span(duty)}'),
+        if (leaveND && !matched)
+          Text('Base roster — ${_span(_scanBase[date])} · Allocation — ${_span(_scanAllocated[date])}'),
         if (leaveND)
           Text(matched ? 'The roster shows a day off within block leave. The sheet records no duties (ND).'
               : 'The sheet records no duties (ND). Check whether this was a day off or should have been recorded as annual leave (AL).')
@@ -520,7 +524,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
   }
 
   Future<void> _checkSelectedPages({bool reload = false}) async {
-    final pages = widget.initialScanPages;
+    final pages = _rescanned ?? widget.initialScanPages;
     if (pages == null || _scanning) return;
     setState(() {
       _scanning = true;
@@ -562,6 +566,7 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.refreshVersion != widget.refreshVersion ||
         oldWidget.userId != widget.userId) {
+      if (oldWidget.userId != widget.userId) _rescanned = null;
       _confirmed.clear();
       _entries = _load();
       if (widget.initialScanPages == null) {
@@ -733,8 +738,10 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
       if (bytes == null) throw StateError('Missing file data');
       final pages = file.name.toLowerCase().endsWith('.pdf')
           ? await SmartScanEngine.recognisePdf(bytes: bytes, fileName: file.name)
-          : [await SmartScanEngine.recogniseImage(bytes: bytes, fileName: file.name)];
+          : [await SmartScanEngine.recogniseImage(bytes: bytes, fileName: file.name, timesheet: true)];
       if (!mounted) return;
+      if (widget.initialScanPages != null) _rescanned = pages;
+      _updatedRows.clear();
       await _confirmPages(pages, pending);
     } catch (_) {
       _notice('Could not read this timesheet. You can still review entries manually.');
@@ -790,6 +797,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
           SmartScanPageTextReconstructor.reconstruct(page), page.alternateText,
           ...page.additionalReadings],
       ]);
+      _recovered = recoverTimesheetFields(pages.map((p) => p.timesheetRows),
+          codes, plannedReadings);
       final readDates = <String>{
         ...codes.keys,
         for (final row in rows) row.date,
@@ -855,7 +864,8 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
               final times = plannedReadings[date]!;
               final compatible = codes.length == 1 && times.length <= 1 &&
                   timesheetAbsenceMatches(codes.single, duty.dutyType,
-                    underlying: (allocated[date] ?? base[date])?.dutyType,
+                    underlying: allocated[date]?.dutyType == DutyType.annualLeave
+                        ? base[date]?.dutyType : (allocated[date] ?? base[date])?.dutyType,
                     remarks: duty.remarks,
                     zeroTimes: times.length == 1 && times.single.on == '00:00' &&
                         times.single.off == '00:00');
@@ -1090,8 +1100,17 @@ class _OvertimeTimesheetSectionState extends State<OvertimeTimesheetSection> {
             OutlinedButton.icon(
               onPressed: _scanning || _updatingDates.isNotEmpty ? null : () => _checkSelectedPages(reload: true),
               icon: const Icon(Icons.refresh),
-              label: const Text('Check selected timesheet again'),
+              label: const Text('Compare saved scan with roster'),
             ),
+            if (SmartScanEngine.isSupported)
+              OutlinedButton.icon(
+                onPressed: _scanning || !snapshot.hasData || _updatingDates.isNotEmpty
+                    ? null : () => _scan(pending),
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: const Text('Rescan original image or PDF'),
+              ),
+            if (_checkedScan && _recovered.isNotEmpty)
+              Text('Enlarged scan recovered details for ${(_recovered.toList()..sort()).map((d) => displayDate(DateTime.parse(d))).join(", ")}.'),
           ] else if (!widget.actionsOnly && (pending.isNotEmpty || widget.showUploadWhenEmpty) &&
               SmartScanEngine.isSupported)
             OutlinedButton.icon(
