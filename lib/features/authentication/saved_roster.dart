@@ -165,7 +165,10 @@ class RosterConnection {
       final ok = await _saveOfflineRoster(userId!, current)
           .timeout(const Duration(seconds: 20));
       if (!current()) return;
-      if (!ok) return _fallback();
+      if (!ok) {
+        await _fallback();
+        return;
+      }
       last = DateTime.now();
       if (offline != null) {
         offline = null;
