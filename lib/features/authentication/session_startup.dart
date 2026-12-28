@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/services/duty_resolver.dart';
+import '../../core/widgets/roster_navigation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'access_pending_screen.dart';
@@ -25,6 +26,34 @@ class SessionStartup extends StatefulWidget {
 class _SessionStartupState extends State<SessionStartup> {
   late Future<Widget> _destination;
   bool _reconnecting = false;
+  Timer? _syncTimer;
+  bool _syncing = false;
+
+  void _startSync(String userId) {
+    _syncTimer?.cancel();
+    unawaited(_sync(userId));
+    _syncTimer = Timer.periodic(const Duration(seconds: 60), (_) => unawaited(_sync(userId)));
+  }
+
+  Future<void> _sync(String userId) async {
+    if (_syncing || !mounted || Supabase.instance.client.auth.currentUser?.id != userId) return;
+    _syncing = true;
+    rosterSyncStatus.value = (checking: true, ok: false, last: rosterSyncStatus.value.last);
+    try {
+      final ok = await _saveOfflineRoster(userId);
+      if (mounted && Supabase.instance.client.auth.currentUser?.id == userId) {
+        rosterSyncStatus.value = (checking: false, ok: ok, last: ok ? DateTime.now() : rosterSyncStatus.value.last);
+      }
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _reconnect() async {
     if (_reconnecting || !mounted) return;
@@ -70,7 +99,7 @@ class _SessionStartupState extends State<SessionStartup> {
     final profile = await client.from('driver_profiles')
         .select('setup_completed').eq('user_id', session.user.id).maybeSingle();
     if (profile?['setup_completed'] == true) {
-      unawaited(_saveOfflineRoster(userId));
+      _startSync(userId);
       return const HomeScreen();
     }
     await (await SharedPreferences.getInstance()).remove('offline_roster_$userId');
@@ -121,21 +150,21 @@ class _SessionStartupState extends State<SessionStartup> {
   }
 }
 
-Future<void> _saveOfflineRoster(String userId) async {
+Future<bool> _saveOfflineRoster(String userId) async {
   try {
     final client = Supabase.instance.client;
     final expiry = await const AppAccessService().subscriptionExpiry();
     final now = DateTime.now();
-    if (expiry != null && !expiry.isAfter(now)) return;
+    if (expiry != null && !expiry.isAfter(now)) return false;
     final start = DateTime(now.year, now.month, 1);
     final end = DateTime(now.year, now.month + 3, 0);
     final duties = await DutyResolver().getResolvedDutiesForRange(start, end);
     if (client.auth.currentUser?.id != userId ||
         await const AppAccessService().currentStatus() != AppAccessStatus.approved ||
-        client.auth.currentUser?.id != userId) return;
+        client.auth.currentUser?.id != userId) return false;
     final prefs = await SharedPreferences.getInstance();
-    if (client.auth.currentUser?.id != userId) return;
-    await prefs.setString('offline_roster_$userId', jsonEncode({
+    if (client.auth.currentUser?.id != userId) return false;
+    return await prefs.setString('offline_roster_$userId', jsonEncode({
       'checked': now.toIso8601String(),
       'expiry': expiry?.toIso8601String(),
       'rows': duties.entries.map((entry) => {
@@ -148,6 +177,7 @@ Future<void> _saveOfflineRoster(String userId) async {
     }));
   } catch (_) {
     // An unsuccessful refresh must not replace the last complete snapshot.
+    return false;
   }
 }
 
