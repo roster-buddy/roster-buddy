@@ -44,9 +44,24 @@ class _SessionStartupState extends State<SessionStartup> {
       if (mounted && Supabase.instance.client.auth.currentUser?.id == userId) {
         rosterSyncStatus.value = (checking: false, ok: ok, last: ok ? DateTime.now() : rosterSyncStatus.value.last);
       }
+    } on http.ClientException {
+      await _useSavedRoster(userId);
+    } on TimeoutException {
+      await _useSavedRoster(userId);
+    } on AuthRetryableFetchException {
+      await _useSavedRoster(userId);
     } finally {
       _syncing = false;
     }
+  }
+
+  Future<void> _useSavedRoster(String userId) async {
+    if (!mounted || Supabase.instance.client.auth.currentUser?.id != userId) return;
+    rosterSyncStatus.value = (checking: false, ok: false, last: rosterSyncStatus.value.last);
+    final saved = await _readOfflineRoster(userId);
+    if (!mounted || saved == null || Supabase.instance.client.auth.currentUser?.id != userId) return;
+    _syncTimer?.cancel();
+    setState(() => _destination = Future.value(_OfflineRosterScreen(snapshot: saved, onRetry: _reconnect)));
   }
 
   @override
@@ -175,6 +190,12 @@ Future<bool> _saveOfflineRoster(String userId) async {
         'off': entry.value.bookOff,
       }).toList()..sort((a,b) => (a['date'] as String).compareTo(b['date'] as String)),
     }));
+  } on http.ClientException {
+    rethrow;
+  } on TimeoutException {
+    rethrow;
+  } on AuthRetryableFetchException {
+    rethrow;
   } catch (_) {
     // An unsuccessful refresh must not replace the last complete snapshot.
     return false;
