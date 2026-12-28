@@ -126,6 +126,7 @@ Future<void> _saveOfflineRoster(String userId) async {
       'expiry': expiry?.toIso8601String(),
       'rows': duties.entries.map((entry) => {
         'date': entry.key,
+        'type': entry.value.dutyType.name,
         'label': entry.value.displayTurnLabel ?? entry.value.dutyType.name,
         'on': entry.value.bookOn,
         'off': entry.value.bookOff,
@@ -151,17 +152,79 @@ Future<Map<String, dynamic>?> _readOfflineRoster(String userId) async {
   } catch (_) { return null; }
 }
 
-class _OfflineRosterScreen extends StatelessWidget {
+class _OfflineRosterScreen extends StatefulWidget {
   const _OfflineRosterScreen({required this.snapshot, required this.onRetry});
   final Map<String, dynamic> snapshot;
   final VoidCallback onRetry;
+  @override
+  State<_OfflineRosterScreen> createState() => _OfflineRosterScreenState();
+}
 
+class _OfflineRosterScreenState extends State<_OfflineRosterScreen> {
+  DateTime selected = DateUtils.dateOnly(DateTime.now());
+  late DateTime month = DateTime(selected.year, selected.month);
+  int tab = 0;
+  bool showTime = true;
+  Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => showTime = false);
+    });
+  }
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+  String keyFor(DateTime d) => d.toIso8601String().substring(0,10);
+  Map<String, dynamic> get rows => {
+    for (final row in widget.snapshot['rows'] as List<dynamic>)
+      row['date'] as String: row,
+  };
+  String label(dynamic row) {
+    if (row == null) return 'No saved duty';
+    return switch (row['label']) {
+      'restDay' => 'Rest day',
+      'annualLeave' => 'Annual leave',
+      'unavailable' => 'Unavailable',
+      'working' => 'Working',
+      'training' => 'Training',
+      _ => row['label'].toString(),
+    };
+  }
+  Color colour(dynamic row) {
+    final type = row?['type'] ?? row?['label'];
+    if (type == 'annualLeave') return Colors.red.shade700;
+    if (type == 'unavailable') return Colors.amber.shade800;
+    if (type == 'restDay' || row == null) return Colors.grey.shade700;
+    return Colors.green.shade700;
+  }
+  Widget dutyCard(DateTime date) {
+    final row = rows[keyFor(date)];
+    return Card(color: colour(row), child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(MaterialLocalizations.of(context).formatFullDate(date),
+          style: const TextStyle(color: Colors.white)),
+        const SizedBox(height: 12),
+        Text(row?['on'] == null ? label(row) : "${row['on']} – ${row['off'] ?? ''}",
+          style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+        if (row?['on'] != null) Text(label(row), style: const TextStyle(color: Colors.white)),
+      ]),
+    ));
+  }
   @override
   Widget build(BuildContext context) {
-    final checked = DateTime.parse(snapshot['checked'] as String).toLocal();
-    final rows = snapshot['rows'] as List<dynamic>;
+    final checked = DateTime.parse(widget.snapshot['checked'] as String).toLocal();
+    final local = MaterialLocalizations.of(context);
+    final first = DateTime(month.year, month.month);
+    final offset = first.weekday % 7;
+    final count = DateUtils.getDaysInMonth(month.year, month.month);
     return Scaffold(
       appBar: AppBar(title: const Text('Roster Buddy'), actions: [
+        if (showTime) Center(child: Text(checked.toString().substring(11,16))),
         IconButton(
           tooltip: 'Offline – last successful check',
           icon: const Icon(Icons.circle, color: Colors.red, size: 16),
@@ -170,15 +233,50 @@ class _OfflineRosterScreen extends StatelessWidget {
               actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))])),
         ),
       ]),
-      body: Column(children: [
-        const Padding(padding: EdgeInsets.all(12), child: Text('Offline roster • Read only • Check latest amendments when online.')),
-        TextButton(onPressed: onRetry, child: const Text('Reconnect')),
-        Expanded(child: ListView.builder(itemCount: rows.length, itemBuilder: (context, index) {
-          final row = rows[index] as Map<String, dynamic>;
-          return ListTile(title: Text('${row['date']} • ${row['label']}'),
-            subtitle: row['on'] == null ? null : Text('${row['on']} – ${row['off'] ?? ''}'));
-        })),
+      body: ListView(padding: const EdgeInsets.all(12), children: [
+        const Text('Offline • Read only • Check latest amendments when online.'),
+        if (tab == 0) ...[
+          const SizedBox(height: 12),
+          dutyCard(DateUtils.dateOnly(DateTime.now())),
+          const SizedBox(height: 8),
+          dutyCard(DateUtils.dateOnly(DateTime.now().add(const Duration(days: 1)))),
+        ] else ...[
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            IconButton(tooltip: 'Previous month', onPressed: () => setState(() => month = DateTime(month.year, month.month - 1)), icon: const Icon(Icons.chevron_left)),
+            Text(local.formatMonthYear(month), style: Theme.of(context).textTheme.titleMedium),
+            IconButton(tooltip: 'Next month', onPressed: () => setState(() => month = DateTime(month.year, month.month + 1)), icon: const Icon(Icons.chevron_right)),
+          ]),
+          Row(children: [for (final day in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])
+            Expanded(child: Center(child: Text(day)))]),
+          GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, childAspectRatio: 0.75, crossAxisSpacing: 3, mainAxisSpacing: 3),
+            itemCount: offset + count,
+            itemBuilder: (context, index) {
+              if (index < offset) return const SizedBox.shrink();
+              final date = DateTime(month.year, month.month, index - offset + 1);
+              final row = rows[keyFor(date)];
+              return Material(color: colour(row), borderRadius: BorderRadius.circular(6),
+                child: InkWell(onTap: () => setState(() => selected = date),
+                  child: Padding(padding: const EdgeInsets.all(3), child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${date.day}', style: TextStyle(color: Colors.white, fontWeight: DateUtils.isSameDay(date, selected) ? FontWeight.bold : FontWeight.normal)),
+                      if (row != null) Expanded(child: Center(child: Text(
+                        row['on'] == null ? label(row) : "${row['on']}\n${row['off'] ?? ''}",
+                        textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 10), maxLines: 3, overflow: TextOverflow.ellipsis))),
+                    ],
+                  )),
+                ),
+              );
+            }),
+          dutyCard(selected),
+        ],
+        TextButton(onPressed: widget.onRetry, child: const Text('Reconnect')),
       ]),
+      bottomNavigationBar: NavigationBar(selectedIndex: tab, onDestinationSelected: (value) => setState(() => tab = value),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.calendar_month), label: 'Calendar'),
+        ]),
     );
   }
 }
