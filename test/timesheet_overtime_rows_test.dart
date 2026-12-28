@@ -12,6 +12,8 @@ void main() {
     final calendar = timesheetCalendar([...keys.skip(10), ...keys.take(10), keys.last]
         .where((k) => k != '2026-12-21'));
     expect(calendar, keys.reversed.toList());
+    expect(timesheetCalendar([for (final i in [1,2,3,15,16,17,18,19,20,23]) keys[i]]),
+        keys.reversed.toList());
     expect(timesheetCalendar([keys.first]), [keys.first]);
     final codes = timesheetDayCodes(['Monday 21/12/26 05:10 13:59\n'
         'Saturday 26/12/26 06:16 15:22 09.10 BH\n'
