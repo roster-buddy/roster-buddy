@@ -1,3 +1,5 @@
+import 'offline_cards.dart';
+import 'offline_edits.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -47,10 +49,22 @@ Future<bool> _saveOfflineRoster(String userId, bool Function() active) async {
     if (!active()) return false;
     final start = DateTime(now.year, now.month, -13);
     final end = DateTime(now.year, now.month + 3, 0);
-    final duties = await DutyResolver().getResolvedDutiesForRange(start, end);
+    var duties = await DutyResolver().getResolvedDutiesForRange(start, end);
+    Map<String,dynamic>? baseline;
+    try {
+      baseline = await editBaseline(userId, start, end);
+    } on PostgrestException {
+      // The saved roster is still useful when editing is unavailable.
+    }
+    if (baseline != null && active() &&
+        await replayEdits(userId, duties, baseline, active)) {
+      duties = await DutyResolver().getResolvedDutiesForRange(start, end);
+      baseline = await editBaseline(userId, start, end);
+    }
     final prefs = await SharedPreferences.getInstance();
     if (!active() || client.auth.currentUser?.id != userId) return false;
     return await prefs.setString('offline_roster_$userId', jsonEncode({
+      'baseline': baseline,
       'checked': now.toIso8601String(),
       'expiry': expiry?.toIso8601String(),
       'rows': duties.entries.map((entry) => {
@@ -112,6 +126,8 @@ class RosterConnection {
   Map<String, Duty>? offline;
   DateTime? last;
   Timer? _timer;
+  List<String> pending = [];
+  bool cardsIncomplete = false;
   void Function()? _stop;
   int _epoch = 0;
   bool _busy = false;
@@ -169,16 +185,39 @@ class RosterConnection {
         await _fallback();
         return;
       }
-      last = DateTime.now();
-      if (offline != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final data = await readOfflineRoster(userId!);
+      if (!current()) return;
+      if (data == null) {
+        await _fallback();
+        return;
+      }
+      final next = prefs.getKeys().where((k) => k.startsWith('pending_${userId}_')).toList();
+      final refresh = pending.join() != next.join() || offline != null;
+      pending = next;
+      last = DateTime.parse(data['checked']);
+      if (refresh) {
         offline = null;
+        changed();
+      }
+      var complete = false;
+      try {
+        complete = await cacheCards(userId!, decodeDuties(data), current)
+            .timeout(const Duration(seconds: 65));
+      } catch (_) { complete = false; }
+      if (!current()) return;
+      if (cardsIncomplete == complete) {
+        cardsIncomplete = !complete;
         changed();
       }
       rosterSyncStatus.value = (checking: false, ok: true, last: last);
     } catch (_) {
       if (current()) await _fallback();
     } finally {
-      if (current()) _busy = false;
+      if (current()) {
+        _busy = false;
+        _epoch++;
+      }
     }
   }
 }

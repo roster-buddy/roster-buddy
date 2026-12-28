@@ -91,7 +91,7 @@ class _DayJobCardButtonState extends State<DayJobCardButton> {
   }
 
   @override
-  Widget build(BuildContext context) => FilledButton(
+  Widget build(BuildContext context) => _notFound ? const SizedBox.shrink() : FilledButton(
     style: FilledButton.styleFrom(
       backgroundColor: const Color(0xFF1769AA), foregroundColor: Colors.white,
       disabledBackgroundColor: Colors.grey.shade600,

@@ -24,6 +24,9 @@ class JobCardChoice {
   final JobCard jobCard;
 }
 
+bool matchesDutyPlan(JobCardPlanType plan, bool amended) =>
+    plan == (amended ? JobCardPlanType.stp : JobCardPlanType.ltp);
+
 class JobCardService {
   JobCardService({SupabaseClient? supabase})
     : _supabase = supabase ?? Supabase.instance.client;
@@ -53,7 +56,7 @@ class JobCardService {
     // Wolverhampton's Sunday base roster uses 101–110, while the
     // corresponding LTP cards use WO1–WO10. Only consider this alias on
     // Sundays, and require both roster times to agree before using it.
-    if (dutyDate.weekday == DateTime.sunday &&
+    if (!amendedTurn && dutyDate.weekday == DateTime.sunday &&
         number != null && number >= 101 && number <= 110 &&
         bookOn != null && bookOn.isNotEmpty &&
         bookOff != null && bookOff.isNotEmpty) {
@@ -81,9 +84,7 @@ class JobCardService {
         .where((candidate) {
           final card = candidate.card;
           return turns.contains(card.turnNumber) && card.isValidOn(dutyDate) &&
-              (!amendedTurn ||
-                  card.planType == JobCardPlanType.stp ||
-                  card.planType == JobCardPlanType.vstp) &&
+              matchesDutyPlan(card.planType, amendedTurn) &&
               (bookOn == null || card.bookOn == _timeValue(bookOn)) &&
               (bookOff == null || card.bookOff == _timeValue(bookOff));
         })

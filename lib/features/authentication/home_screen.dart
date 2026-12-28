@@ -1,3 +1,4 @@
+import 'offline_day.dart';
 import 'saved_roster.dart';
 import '../pay/overtime_timesheet_section.dart';
 import '../pay/pay_page.dart';
@@ -353,18 +354,6 @@ Widget _inlineJobCard(Duty duty, Future<JobCardMatch?> Function() load, JobCardS
       loadMatch: duty.isSpare ? () async => null : load,
       openMatch: (context, match) => openJobCardViewer(context, service, match),
     );
-
-void _savedDay(BuildContext context, DateTime date, Duty? duty) {
-  showDialog<void>(context: context, builder: (context) => AlertDialog(
-    title: Text(MaterialLocalizations.of(context).formatFullDate(date)),
-    content: Text(duty == null ? 'No saved duty for this date.' : [
-      duty.displayTurnLabel ?? duty.dutyType.name,
-      if (duty.hasTimes) '${duty.bookOn} – ${duty.bookOff}',
-      'Offline · Read only',
-    ].join('\n')),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
-  ));
-}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -984,7 +973,14 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       body: SafeArea(
-        child: IndexedStack(index: _selectedIndex, children: pages),
+        child: Column(children: [
+          if (!_offline && _connection.pending.isNotEmpty)
+            TextButton(onPressed: () => reviewPending(context, _connection),
+              child: Text('${_connection.pending.length} unsynced edits · Review')),
+          if (_connection.cardsIncomplete)
+            const Text('Some job cards could not be saved offline.'),
+          Expanded(child: IndexedStack(index: _selectedIndex, children: pages)),
+        ]),
       ),
       bottomNavigationBar: navigation == null ? NavigationBar(
         selectedIndex: _selectedIndex,
@@ -3328,7 +3324,8 @@ class _DashboardPageState extends State<_DashboardPage> {
                 _buildNextSevenDaysCard(),
                 const SizedBox(height: 10),
                 if (!_offline) _buildHidden18StatusCard()
-                else const Center(child: Text('Offline · Reconnect for Hidden 18 and pay')),
+                else const Center(child: Text('Offline · Reconnect for Hidden 18')),
+                if (_offline && user != null) OfflinePayCard(user.id),
                 if (user != null && !_offline) ...[
                   const SizedBox(height: 8),
                   HomePayCard(
@@ -3418,7 +3415,7 @@ class _DashboardPageState extends State<_DashboardPage> {
         borderRadius: BorderRadius.circular(10),
         onTap: () {
             if (_offline) {
-              _savedDay(context, date, duty);
+              savedDay(context, date, duty);
               return;
             }
           _showDashboardDayDetails(
@@ -3699,7 +3696,7 @@ class _DashboardPageState extends State<_DashboardPage> {
     return PayAccentCard(
       color: accent,
       splitColor: sundayUnavailable ? Colors.grey : null,
-      onTap: _offline ? () => _savedDay(context, duty.date, _todayDuty) : () => _showDashboardDayDetails(date: duty.date, duty: _todayDuty),
+      onTap: _offline ? () => savedDay(context, duty.date, _todayDuty) : () => _showDashboardDayDetails(date: duty.date, duty: _todayDuty),
       onLongPress: _offline ? null : () => _showDashboardDayActions(date: duty.date, duty: _todayDuty),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -7554,7 +7551,7 @@ class _CalendarPageState extends State<_CalendarPage> {
           borderRadius: BorderRadius.circular(11),
           onTap: () {
             if (_offline) {
-              _savedDay(context, date, duty);
+              savedDay(context, date, duty);
               return;
             }
             if (_restDayPicker != null) {
@@ -11915,6 +11912,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       });
 
   bool _savingAvailability = false;
+  Future<JobCardMatch?>? _sundayMatch;
   bool _openingRosteredJobCard = false;
   String? _rosteredJobCardMessage;
 
@@ -12187,7 +12185,21 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
                     ? 'Rostered shift' : 'Rostered shift · $turn'),
                 subtitle: Text('${shift.bookOn ?? '—'}–${shift.bookOff ?? '—'}'),
               ),
-              if (shift.turnNumber?.trim().isNotEmpty == true)
+              if (shift.turnNumber?.trim().isNotEmpty == true && widget.openRosteredJobCard == null)
+                FutureBuilder<JobCardMatch?>(
+                  future: _sundayMatch ??= JobCardService().findMatchingJobCard(
+                    turnNumber: shift.turnNumber!, dutyDate: date,
+                    bookOn: shift.bookOn, bookOff: shift.bookOff, amendedTurn: shift.isAmendedTurn,
+                  ),
+                  builder: (context, result) => result.hasData
+                      ? OutlinedButton.icon(
+                          onPressed: () => openJobCardViewer(context, JobCardService(), result.data!),
+                          icon: const Icon(Icons.description_outlined),
+                          label: const Text('View Job Card'),
+                        )
+                      : const SizedBox.shrink(),
+                )
+              else if (shift.turnNumber?.trim().isNotEmpty == true)
                 OutlinedButton.icon(
                   onPressed: _openingRosteredJobCard
                       ? null : () => _viewRosteredJobCard(shift),

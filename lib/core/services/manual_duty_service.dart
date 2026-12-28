@@ -325,10 +325,12 @@ class ManualDutyService {
     required String bookOff,
     required String remarks,
     required Duty originalDuty,
+    String? expectedVersion,
+    String? expectedUser,
   }) async {
     final User? user = _supabase.auth.currentUser;
 
-    if (user == null) {
+    if (user == null || (expectedUser != null && expectedUser != user.id)) {
       throw const ManualDutyException(
         'You must be signed in before editing a duty.',
       );
@@ -345,7 +347,7 @@ class ManualDutyService {
         ? specialism.remarksWith(notes)
         : notes;
 
-    await _supabase.from(_tableName).upsert(<String, dynamic>{
+    final values = <String, dynamic>{
       'user_id': user.id,
       'duty_date': _databaseDate(date),
       'duty_type': _dutyTypeName(originalDuty),
@@ -361,7 +363,21 @@ class ManualDutyService {
       'original_book_on': _clean(originalDuty.bookOn),
       'original_book_off': _clean(originalDuty.bookOff),
       'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }, onConflict: 'user_id,duty_date,manual_change_type');
+    };
+    if (expectedVersion == null) {
+      await _supabase.from(_tableName).upsert(values, onConflict: 'user_id,duty_date,manual_change_type');
+    } else if (expectedVersion.isEmpty) {
+      await _supabase.from(_tableName).insert(values);
+    } else {
+      final result = await _supabase.from(_tableName).update({
+        for (final field in ['book_on', 'book_off', 'rostered_minutes', 'updated_at'])
+          field: values[field],
+      })
+          .eq('user_id', user.id).eq('duty_date', _databaseDate(date))
+          .eq('manual_change_type', 'edited_times').eq('updated_at', expectedVersion)
+          .select('updated_at');
+      if (result.isEmpty) throw const ManualDutyException('Duty changed on another device.');
+    }
   }
 
   static int _minutesBetween({

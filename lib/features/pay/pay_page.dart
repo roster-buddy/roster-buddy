@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -91,6 +92,31 @@ String homePaydayLabel(PayPeriod period) {
   return 'Next Pay Day ${payday.day.toString().padLeft(2, '0')} ${months[payday.month - 1]}';
 }
 
+String localPayDate(DateTime date) => date.toIso8601String().substring(0, 10);
+
+class OfflinePayCard extends StatelessWidget {
+  const OfflinePayCard(this.uid, {super.key});
+  final String uid;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<SharedPreferences>(
+    future: SharedPreferences.getInstance(),
+    builder: (context, snapshot) {
+      final data = snapshot.data?.getStringList('pay_$uid');
+      if (data == null || data.length < 5 ||
+          data.first != localPayDate(PayPeriod.shownOnHome(DateTime.now()).start)) {
+        return const Text('Reconnect for this pay period’s estimate.');
+      }
+      return Card(child: ListTile(
+        leading: const Icon(Icons.payments_outlined, color: _green),
+        title: Text('Estimated take-home · ${data[2]}'),
+        subtitle: Text([data[1], 'Projected gross ${data[3]}', ...data.skip(5),
+          'Saved ${data[4]} · excludes pending offline edits'].join('\n')),
+      ));
+    },
+  );
+}
+
 class HomePayCard extends StatefulWidget {
   const HomePayCard({
     required this.userId,
@@ -121,7 +147,26 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
   void _load() {
     final now = DateTime.now();
     _period = PayPeriod.shownOnHome(now);
-    _estimate = PayStore(widget.userId).estimate(_period);
+    final period = _period;
+    final uid = widget.userId;
+    _estimate = PayStore(uid).estimate(period).then((estimate) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (mounted && widget.userId == uid && period.start == _period.start) {
+          final net = estimate?.projected.net;
+          if (estimate != null && net != null) {
+            await prefs.setStringList('pay_$uid', [
+              localPayDate(period.start), homePaydayLabel(period), payMoney(net),
+              payMoney(estimate.projected.gross), DateTime.now().toString().substring(0, 16),
+              if (estimate.plannedRestDays.isNotEmpty) 'Includes scheduled rest-day working',
+            ]);
+          } else {
+            await prefs.remove('pay_$uid');
+          }
+        }
+      } catch (_) { /* Live pay remains available if storage is full. */ }
+      return estimate;
+    });
     _scheduleRollover(now);
   }
 
