@@ -306,6 +306,14 @@ List<String> timesheetCalendar(Iterable<String> keys) {
     final sunday = date.subtract(Duration(days: date.weekday % 7));
     weeks[sunday] = (weeks[sunday] ?? 0) + 1;
   }
+  // Two outer weeks three Sundays apart can bracket a poorly read
+  // four-week sheet. Fill even a wholly unread interior week for review.
+  final starts = weeks.keys.toList()..sort();
+  if (days.length >= 8 && starts.last.difference(starts.first).inDays == 21) {
+    for (var i = 0; i < 28; i++) {
+      days.add(starts.first.add(Duration(days:i)).toIso8601String().substring(0,10));
+    }
+  }
   for (final week in weeks.entries) {
     if (week.value < 4) continue;
     for (var i = 0; i < 7; i++) {
