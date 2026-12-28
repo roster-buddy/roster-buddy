@@ -6,7 +6,8 @@ final rosterSyncStatus = ValueNotifier<({bool checking, bool ok, DateTime? last}
 );
 
 class RosterSyncIndicator extends StatefulWidget {
-  const RosterSyncIndicator({super.key, required this.controller});
+  const RosterSyncIndicator({super.key, required this.controller, this.inline = false});
+  final bool inline;
   final RosterNavigationController controller;
   @override
   State<RosterSyncIndicator> createState() => _RosterSyncIndicatorState();
@@ -48,19 +49,31 @@ class _RosterSyncIndicatorState extends State<RosterSyncIndicator> {
     builder: (context, status, _) {
       final label = status.checking ? 'Synchronising saved roster' : status.ok ? 'Saved roster up to date' : 'Roster sync not confirmed';
       final last = status.last?.toLocal().toString().substring(0, 16) ?? 'Not yet confirmed';
-      return Material(color: Theme.of(context).colorScheme.surface, child: SafeArea(bottom: false, child: Align(
-        alignment: Alignment.centerRight,
-        child: Semantics(label: label, child: GestureDetector(onTap: () => widget.controller.observer.navigator?.push<void>(DialogRoute<void>(context: widget.controller.observer.navigator!.context, builder: (context) => AlertDialog(title: Text(label), content: Text('Last successful sync: $last'), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))]))), child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (_showTime && !status.checking && !status.ok && status.last != null) ...[
-              Text(status.last!.toLocal().toString().substring(11, 16), style: const TextStyle(fontSize: 12)),
-              const SizedBox(width: 6),
-            ],
+      final button = Semantics(label: label, button: true, child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.controller.observer.navigator?.push<void>(DialogRoute<void>(context: widget.controller.observer.navigator!.context, builder: (context) => AlertDialog(title: Text(label), content: Text('Last successful sync: $last'), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))]))), child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: widget.inline ? 8 : 4),
+          child: SizedBox(width: 16, height: widget.inline ? 32 : 16, child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+            if (_showTime && !status.checking && !status.ok && status.last != null)
+              Positioned(
+                left: widget.inline ? -13 : -48,
+                width: 42,
+                top: widget.inline ? 24 : 0,
+                height: 14,
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(
+                  status.last!.toLocal().toString().substring(11, 16),
+                  style: const TextStyle(fontSize: 12),
+                )),
+              ),
             if (status.checking) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.orange, strokeWidth: 2)) else Icon(Icons.circle, size: 16, color: status.ok ? Colors.green : Colors.red),
-          ]),
-        ))),
-      )));
+          ])),
+        )));
+      if (widget.inline) return button;
+      return Material(color: Theme.of(context).colorScheme.surface,
+        child: SafeArea(bottom: false, child: Align(
+          alignment: Alignment.centerRight, child: button,
+        )),
+      );
     },
   );
 }
@@ -81,6 +94,10 @@ class RosterNavigationController extends ChangeNotifier {
   bool _refreshScheduled = false;
 
   bool get active => _home?.isActive == true && _select != null;
+  bool get _showSeparateStatus {
+    final top = (observer as _RosterRouteObserver).top;
+    return active && top is PageRoute && top != _home;
+  }
   int get index => _index;
 
   void register(Object owner, Route<dynamic> route, int index,
@@ -212,7 +229,7 @@ class RosterNavigationHost extends StatelessWidget {
         final showBar = controller.active && media.viewInsets.bottom == 0;
         final navMedia = showBar ? media.removePadding(removeBottom: true) : media;
         return Column(children: [
-          if (controller.active) RosterSyncIndicator(controller: controller),
+          if (controller._showSeparateStatus) RosterSyncIndicator(controller: controller),
           // Always retain the same Navigator ancestry and its route stack.
           Expanded(child: MediaQuery(data: navMedia, child: navigator!)),
           if (showBar) RosterNavigationBar(

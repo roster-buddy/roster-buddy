@@ -914,10 +914,12 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             const Icon(Icons.train, color: railwayBlue),
             const SizedBox(width: 10),
-            Text(
+            Flexible(child: Text(
               titles[_selectedIndex],
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
+            )),
           ],
         ),
         actions: [
@@ -970,6 +972,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+          if (navigation != null)
+            RosterSyncIndicator(controller: navigation, inline: true),
         ],
       ),
       body: SafeArea(
