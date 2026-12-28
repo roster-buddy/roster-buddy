@@ -5,7 +5,8 @@ final rosterSyncStatus = ValueNotifier<({bool checking, bool ok, DateTime? last}
 );
 
 class RosterSyncIndicator extends StatelessWidget {
-  const RosterSyncIndicator({super.key});
+  const RosterSyncIndicator({super.key, required this.controller});
+  final RosterNavigationController controller;
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: rosterSyncStatus,
@@ -14,7 +15,7 @@ class RosterSyncIndicator extends StatelessWidget {
       final last = status.last?.toLocal().toString().substring(0, 16) ?? 'Not yet confirmed';
       return Material(color: Theme.of(context).colorScheme.surface, child: SafeArea(bottom: false, child: Align(
         alignment: Alignment.centerRight,
-        child: Semantics(label: label, child: Tooltip(message: '$label\nLast successful sync: $last', child: Padding(
+        child: Semantics(label: label, child: GestureDetector(onTap: () => controller.observer.navigator?.push<void>(DialogRoute<void>(context: controller.observer.navigator!.context, builder: (context) => AlertDialog(title: Text(label), content: Text('Last successful sync: $last'), actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))]))), child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: status.checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.orange, strokeWidth: 2)) : Icon(Icons.circle, size: 16, color: status.ok ? Colors.green : Colors.red),
         ))),
@@ -170,7 +171,7 @@ class RosterNavigationHost extends StatelessWidget {
         final showBar = controller.active && media.viewInsets.bottom == 0;
         final navMedia = showBar ? media.removePadding(removeBottom: true) : media;
         return Column(children: [
-          if (controller.active) const RosterSyncIndicator(),
+          if (controller.active) RosterSyncIndicator(controller: controller),
           // Always retain the same Navigator ancestry and its route stack.
           Expanded(child: MediaQuery(data: navMedia, child: navigator!)),
           if (showBar) RosterNavigationBar(
