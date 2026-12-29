@@ -3,6 +3,12 @@ import '../models/duty.dart';
 class PrintedRosterIdentity {
   const PrintedRosterIdentity._();
 
+  // The initial and surname are separate cells. A stray chevron can be
+  // left behind in the surname cell when the scanner misses that column.
+  static String? loneInitial(String? prefix) => RegExp(
+    r'^([A-Za-z])\.?(?:\s*>)?$',
+  ).firstMatch(prefix?.trim() ?? '')?[1]?.toUpperCase();
+
   static List<Duty> linkOwnRows(
     List<Duty> duties,
     Map<String, dynamic> profile,

@@ -639,7 +639,11 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
               label: const Text('Add missing shift'),
             ),
           ],
-          if (!parsed.canImport && !parsed.warnings.any(_canEditBaseRosterRow))
+          if (!parsed.canImport &&
+              !parsed.warnings.any(_canEditBaseRosterRow) &&
+              !(unreadableRows.isNotEmpty &&
+                  parsed.duties.isNotEmpty &&
+                  parsed.warnings.where((w) => w.preventsImport).every(_unreadable)))
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text(

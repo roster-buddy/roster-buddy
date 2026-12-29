@@ -3,6 +3,7 @@ import 'package:roster_buddy/core/models/document_type.dart';
 import 'package:roster_buddy/core/models/duty_type.dart';
 import 'package:roster_buddy/core/models/parse_result.dart';
 import 'package:roster_buddy/core/parser/daily_amendment_parser.dart';
+import 'package:roster_buddy/core/services/printed_roster_identity.dart';
 import 'package:roster_buddy/features/smart_scan/daily_scan_text.dart';
 import 'package:roster_buddy/features/smart_scan/smart_scan_result.dart';
 
@@ -10,6 +11,99 @@ void main() {
   final parser = DailyAmendmentParser(
     documentType: DocumentType.sevenDayAmendment,
   );
+  test('48-hour report retains shifts when the surname column drops out', () async {
+    const type = DocumentType.fortyEightHourAmendment;
+    const heading = 'Report for Wednesday 30/12/26 in All Links';
+    // Anonymised extracts from a single scan, including a partly covered row.
+    const primary = '$heading\n'
+        'N 4101 WOD ALLOC\n'
+        'R 4102 WOD 205 05:04 13:54\n'
+        'D 4103 WOD RDW 207 05:16 14:08\n'
+        'J 4104 WOD RR RR 12:00 20:45 8.45\n'
+        'A 4105 WOD RR RR 12:00 20:45 8.45\n'
+        'B 1910 WOD 9003 13:00 21:45 8.45\n'
+        'P 4107 WOD ALLOC 211 13:59 23:12 9.11 Amended Turn\n'
+        'N > 4108 WOD ALLOC 212 15:25 00:06 8.45 Amended Turn\n'
+        'B 4109 WOD CAN SP 16:05 00:56 8.51\n'
+        'S 0110 WOD RDW 2214 16:05 01:22 Special Turn\n'
+        'S 4111 WOD ALLOC 213 16:41 00:08 7.27 Amended Turn\n'
+        'B 4112 WOD ALLOC Amended Turn\n'
+        'R 4113 WOD ALD\n'
+        'A Example 4114 WOD AT.D';
+    const retry = '$heading\n'
+        'N Example 4101 WOD ALLOC 204 04:56 12:58 8.45\n'
+        'B Sample 4112 WOD ALLOC 215 16:53 01:11 8.45 Amended Turn';
+    final daily = DailyAmendmentParser(documentType: type);
+    final first = await daily.parse(pageText: const [primary]);
+    expect(first.duties, hasLength(11));
+    expect(first.warnings.where((w) => w.preventsImport), hasLength(3));
+    final linked = PrintedRosterIdentity.linkOwnRows(first.duties, {
+      'payroll_number': '21910',
+      'driver_number': '42',
+    });
+    final own = linked.singleWhere((d) => d.driverNumber == '42');
+    expect(own.date, DateTime(2026, 12, 30));
+    expect(own.turnNumber, '9003');
+    expect(own.isStandby, isTrue);
+    expect(own.bookOn, '13:00');
+    expect(own.bookOff, '21:45');
+    expect(own.rosteredMinutes, 525);
+    expect(linked.singleWhere((d) => d.payrollNumber == '0110').isRestDayWorking, isTrue);
+    expect(linked.singleWhere((d) => d.payrollNumber == '4108').bookOff, '00:06');
+    expect(linked.last.dutyType, DutyType.annualLeave);
+
+    final pages = await DailyScanText.bestPages(
+      const [SmartScanResult(fullText: primary, alternateText: retry, lines: [])],
+      type,
+    );
+    final result = await daily.parse(pageText: pages);
+    expect(result.duties, hasLength(13));
+    expect(result.duties.first.turnNumber, '204');
+    expect(result.duties.singleWhere((d) => d.payrollNumber == '4112').bookOff, '01:11');
+    expect(result.warnings.where((w) => w.preventsImport).single.message, contains('4114'));
+    expect(result.canImport, isFalse);
+  });
+
+  test('initial-only recovery rejects conflicting or incomplete evidence', () async {
+    const heading = 'Report for Wednesday 30/12/26 in All Links';
+    const row = 'B 4101 WOD ALLOC';
+    const retry = '$heading\nB Example 4101 WOD ALLOC 204 04:56 12:58 8.45';
+    for (final other in [
+      retry.replaceFirst('B Example', 'D Example'),
+      retry.replaceFirst('WOD', 'XYZ'),
+      retry.replaceFirst('ALLOC', 'RDW'),
+      retry.replaceFirst('30/12/26', '29/12/26'),
+      retry.replaceFirst('04:56', '04:59'),
+      retry.replaceFirst('Example', 'Different'),
+    ]) {
+      final pages = await DailyScanText.bestPages([
+        SmartScanResult(
+          fullText: '$heading\n$row',
+          lines: const [],
+          alternateText: other,
+          additionalReadings: other.contains('04:59') || other.contains('Different')
+              ? const [retry]
+              : const [],
+        ),
+      ], DocumentType.sevenDayAmendment);
+      expect(pages.single, '$heading\n$row', reason: other);
+    }
+  });
+
+  test('conflicting turns with one initial cannot claim a profile', () async {
+    final result = await parser.parse(pageText: const [
+      'Report for Wednesday 30/12/26 in All Links\n'
+          'B 1910 WOD 9003 13:00 21:45 8.45\n'
+          'B Example 1910 WOD 205 05:04 13:54',
+    ]);
+    final linked = PrintedRosterIdentity.linkOwnRows(result.duties, {
+      'payroll_number': '21910',
+      'driver_number': '42',
+    });
+    expect(linked, hasLength(2));
+    expect(linked.where((d) => d.driverNumber == '42'), isEmpty);
+  });
+
   test('recognises printed RDW as a working duty, not a plain rest day', () async {
     final result = await parser.parse(pageText: const [
       'Report for Tuesday 22/12/26 in All Links\n'

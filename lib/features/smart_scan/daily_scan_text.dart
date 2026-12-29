@@ -66,8 +66,22 @@ class DailyScanText {
   }
 
   static final _namedRow = RegExp(
-    r"^\s*[:/\\|]*\s*((?:[0-9]{4}[A-Za-z]\s+)?[A-Za-z][A-Za-z .’'-]+?)\s+(\d{4})\s+([A-Za-z]{2,5})\b",
+    r"^\s*[:/\\|]*\s*((?:[0-9]{4}[A-Za-z]\s+)?[A-Za-z][A-Za-z .’'-]*?|[A-Za-z]\.?\s*>)\s+(\d{4})\s+([A-Za-z]{2,5})\b",
   );
+
+  static bool _matchesInitial(String initial, String name) =>
+      name.toUpperCase().startsWith('$initial ') ||
+      name.toUpperCase().startsWith('$initial. ');
+
+  static bool _restoresName(Duty original, Duty reread) {
+    final initial = PrintedRosterIdentity.loneInitial(original.driverName);
+    return initial != null &&
+        _matchesInitial(initial, reread.driverName ?? '') &&
+        original.depot == reread.depot &&
+        original.amendmentCode == reread.amendmentCode &&
+        original.rosteredMinutes == reread.rosteredMinutes &&
+        _agrees(original, reread);
+  }
 
   static bool _samePrintedName(String original, String reread) {
     final first = ParserUtils.normaliseWhitespace(original).toUpperCase();
@@ -112,22 +126,45 @@ class DailyScanText {
       }
 
       final candidates = <Duty>[];
+      final initial = PrintedRosterIdentity.loneInitial(row[1]);
+      // With no surname, only rescue a bare allocation. Never replace a
+      // surviving turn, clock or another code based on just an initial.
+      if (initial != null &&
+          !RegExp(r'^ALLOC(?:\s+AMENDED TURN)?$').hasMatch(
+            ParserUtils.normaliseWhitespace(lines[index].substring(row.end))
+                .toUpperCase(),
+          )) {
+        continue;
+      }
+      var conflict = false;
       for (final retry in datedRetries) {
         final matches = retry.duties.where((duty) => duty.payrollNumber == payroll);
-        if (matches.length != 1) continue;
+        if (matches.isEmpty) continue;
+        if (matches.length != 1) {
+          if (initial != null) conflict = true;
+          continue;
+        }
         final duty = matches.single;
         final candidate = _namedRow.firstMatch(duty.rawText ?? '');
         if (candidate != null &&
-            _samePrintedName(row[1]!, candidate[1]!) &&
+            (initial == null
+                ? _samePrintedName(row[1]!, candidate[1]!)
+                : _matchesInitial(initial, candidate[1]!) &&
+                    duty.amendmentCode == 'ALLOC') &&
             candidate[3]!.toUpperCase() == row[3]!.toUpperCase() &&
             duty.turnNumber != null && duty.bookOn != null && duty.bookOff != null) {
           candidates.add(duty);
+        } else if (initial != null) {
+          conflict = true;
         }
       }
-      if (candidates.isEmpty) continue;
+      if (conflict || candidates.isEmpty) continue;
       final duty = candidates.first;
       if (!candidates.every((candidate) =>
           _agrees(duty, candidate) &&
+          (initial == null ||
+              (duty.rosteredMinutes == candidate.rosteredMinutes &&
+                  _samePrintedName(duty.driverName!, candidate.driverName!))) &&
           duty.amendmentCode == candidate.amendmentCode)) {
         continue;
       }
@@ -200,6 +237,18 @@ class DailyScanText {
           nativeByKey[_key(d)] != null && _agrees(d, nativeByKey[_key(d)]!));
       final improves = nativeResult.duties.length > rebuiltResult.duties.length &&
           _blocking(nativeResult) <= _blocking(rebuiltResult);
+      // When both readings now parse, prefer the one retaining surnames
+      // only if all duties agree and no other name would be lost.
+      final restoresNames = keepsIdentities && keepsReadDuties &&
+          nativeResult.duties.length == rebuiltResult.duties.length &&
+          nativeByKey.length == nativeResult.duties.length &&
+          _blocking(nativeResult) <= _blocking(rebuiltResult) &&
+          rebuiltResult.duties.any((d) =>
+              _restoresName(d, nativeByKey[_key(d)]!)) &&
+          rebuiltResult.duties.every((d) {
+            final other = nativeByKey[_key(d)]!;
+            return d.driverName == other.driverName || _restoresName(d, other);
+          });
       final nativeHasBetterCoverage =
           _coverageScore(native, nativeResult) >
               _coverageScore(rebuilt, rebuiltResult) &&
@@ -217,6 +266,7 @@ class DailyScanText {
           (!rebuiltOriginallyHasDate ||
               (datesAgree &&
                   ((keepsIdentities && keepsReadDuties && improves) ||
+                      restoresNames ||
                       nativeHasBetterCoverage ||
                       nativePreservesPayrollOnlyRow)));
       var choice = useNative ? native : rebuiltText;

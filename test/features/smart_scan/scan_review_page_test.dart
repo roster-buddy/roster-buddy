@@ -244,6 +244,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await chooseType(tester, '48-Hour Amendment');
+    expect(find.textContaining('This scan cannot be imported'), findsNothing);
+    expect(find.text('Tap to correct this row'), findsOneWidget);
     expect(
       tester
           .widget<FilledButton>(

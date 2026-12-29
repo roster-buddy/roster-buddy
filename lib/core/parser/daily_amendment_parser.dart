@@ -184,7 +184,7 @@ class DailyAmendmentParser implements BaseParser {
             () => <Duty>[],
           );
           final alreadyRead = samePayroll.any(
-            (other) => _samePrintedDriver(other.driverName, duty.driverName),
+            (other) => _samePrintedDriver(other, duty),
           );
           if (!alreadyRead) {
             samePayroll.add(duty);
@@ -245,13 +245,25 @@ class DailyAmendmentParser implements BaseParser {
         row.lineNumber == columnMap.headerLineNumber;
   }
 
-  static bool _samePrintedDriver(String? first, String? second) {
+  static bool _samePrintedDriver(Duty first, Duty second) {
     String key(String? value) => (value ?? '')
         .toUpperCase()
         .replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
-    final firstKey = key(first);
-    final secondKey = key(second);
+    final firstKey = key(first.driverName);
+    final secondKey = key(second.driverName);
+    // A single initial cannot disambiguate two different shifts with the
+    // same printed number. Keep both so linkOwnRows won't pick one.
+    if (firstKey.length == 1 || secondKey.length == 1) {
+      return first.depot == second.depot &&
+          first.turnNumber == second.turnNumber &&
+          first.bookOn == second.bookOn &&
+          first.bookOff == second.bookOff &&
+          first.rosteredMinutes == second.rosteredMinutes &&
+          first.amendmentCode == second.amendmentCode &&
+          first.dutyType == second.dutyType &&
+          (firstKey.startsWith(secondKey) || secondKey.startsWith(firstKey));
+    }
     // A missing OCR name cannot create a second duty. If both names survived,
     // different names preserve the rare genuine last-four payroll collision.
     return firstKey.isEmpty || secondKey.isEmpty || firstKey == secondKey;
@@ -426,9 +438,11 @@ class DailyAmendmentParser implements BaseParser {
         ? _printedPayrollRow.firstMatch(row.rawText)
         : null;
     if (named == null && payrollOnly == null) return null;
-    final name = named?.group(1)
+    final prefixText = named?.group(1)
         ?.replaceFirst(RegExp(r'^[:/\\|]+\s*'), '')
         .trim();
+    final initial = PrintedRosterIdentity.loneInitial(prefixText);
+    final name = initial ?? prefixText;
     // Some printed names begin with an alphanumeric identifier (e.g.
     // 2155L Example). Validate the surname independently, but retain the
     // printed name and use only the separately printed payroll for matching.
@@ -436,7 +450,8 @@ class DailyAmendmentParser implements BaseParser {
       RegExp(r'^[0-9]{4}[A-Za-z]\s+(?=[A-Za-z])'),
       '',
     );
-    if (nameForValidation != null &&
+    if (initial == null &&
+        nameForValidation != null &&
         (!RegExp(r'[A-Za-z]{2,}').hasMatch(nameForValidation) ||
             RegExp(r'[0-9]{3,}|[/\\:]').hasMatch(nameForValidation) ||
             nameForValidation.toLowerCase().contains('vacancy'))) {
@@ -518,6 +533,9 @@ class DailyAmendmentParser implements BaseParser {
         type == DutyType.unavailable ||
         type == DutyType.publicHoliday;
     if (!nonWorking && clocks.length != 2 && recoveredClocks == null) {
+      return null;
+    }
+    if (initial != null && !nonWorking && turn == null && definition == null) {
       return null;
     }
     if (nonWorking && code == null) return null;
