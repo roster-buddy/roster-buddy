@@ -1,11 +1,10 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/models/duty.dart';
 import '../../core/models/duty_type.dart';
 import '../../core/services/duty_resolver.dart';
+import 'pay_sync.dart';
 import 'roster_pay.dart';
 
 class PayStore {
@@ -13,72 +12,65 @@ class PayStore {
 
   final String userId;
   static final changes = ValueNotifier<int>(0);
-  final _prefs = SharedPreferencesAsync();
+  static final _accounts = <String, PaySync>{};
+  PaySync get sync => _accounts.putIfAbsent(userId, () {
+    final account = PaySync(
+        userId, AccountPayRemote(userId), SharedPreferencesAsync());
+    account.changes.addListener(() => changes.value++);
+    return account;
+  });
 
-  String _key(String name) => 'pay.$userId.$name';
+  List<PayRates> _rates(PayRows rows) => [
+    for (final entry in rows.entries)
+      if (entry.key.startsWith('rate.') && entry.value.payload != null)
+        PayRates.fromJson(entry.value.payload),
+  ]..sort((a, b) => a.effective.compareTo(b.effective));
 
-  Future<List<PayRates>> rates() async {
-    final entries = await _prefs.getStringList(_key('rates')) ?? [];
-    return entries.map((value) => PayRates.fromJson(jsonDecode(value))).toList()
-      ..sort((a, b) => a.effective.compareTo(b.effective));
-  }
+  Future<List<PayRates>> rates() async => _rates(await sync.rows());
 
-  Future<void> saveRates(PayRates item, {DateTime? replaces}) async {
-    final entries = await rates();
-    entries.removeWhere(
-      (entry) =>
-          entry.effective == item.effective || entry.effective == replaces,
-    );
-    entries.add(item);
-    await _prefs.setStringList(
-      _key('rates'),
-      entries.map((entry) => jsonEncode(entry.toJson())).toList(),
-    );
-    changes.value++;
+  Future<void> saveRates(PayRates item, {DateTime? replaces}) {
+    final date = payDateKey(item.effective);
+    return sync.edit({
+      if (replaces != null && payDateKey(replaces) != date)
+        'rate.${payDateKey(replaces)}': null,
+      'rate.$date': item.toJson(),
+    });
   }
 
   Future<List<SavedPayslip>> payslips() async {
-    final entries = await _prefs.getStringList(_key('slips')) ?? [];
-    return entries
-        .map((entry) => SavedPayslip.fromJson(jsonDecode(entry)))
-        .toList()
-      ..sort((a, b) => b.period.start.compareTo(a.period.start));
+    final rows = await sync.rows();
+    return [
+      for (final entry in rows.entries)
+        if (entry.key.startsWith('slip.') && entry.value.payload != null)
+          SavedPayslip.fromJson(entry.value.payload, revision: entry.value.revision),
+    ]..sort((a, b) => b.period.start.compareTo(a.period.start));
   }
 
-  Future<void> savePayslip(SavedPayslip slip) async {
-    final entries = await payslips();
-    entries.removeWhere((entry) => entry.period.start == slip.period.start);
-    entries.add(slip);
-    await _prefs.setStringList(
-      _key('slips'),
-      entries.map((entry) => jsonEncode(entry.toJson())).toList(),
-    );
-    changes.value++;
+  Future<SavedPayslip> withAttachment(SavedPayslip slip) async {
+    final encoded = await sync.attachment(
+        'slip.${payDateKey(slip.period.start)}', slip.revision);
+    return SavedPayslip(slip.period, slip.net, slip.name, encoded);
   }
+
+  Future<void> savePayslip(SavedPayslip slip) => sync.edit({
+    'slip.${payDateKey(slip.period.start)}': slip.toJson()..remove('file'),
+  }, file: slip.encodedFile);
 
   String _restDayKey(PayPeriod period) =>
-      _key('excluded-rest-days.${payDateKey(period.start)}');
+      'excluded-rest-days.${payDateKey(period.start)}';
 
-  Future<void> saveExcludedRestDays(PayPeriod period, Set<String> dates) async {
-    await _prefs.setStringList(_restDayKey(period), dates.toList()..sort());
-    changes.value++;
-  }
+  Future<void> saveExcludedRestDays(PayPeriod period, Set<String> dates) =>
+      sync.edit({_restDayKey(period): dates.toList()..sort()});
 
   String _overtimeKey(PayPeriod period) =>
-      _key('overtime-minutes.${payDateKey(period.start)}');
+      'overtime-minutes.${payDateKey(period.start)}';
 
-  Future<void> saveOvertimeMinutes(PayPeriod period, int? minutes) async {
-    final key = _overtimeKey(period);
-    if (minutes == null) {
-      await _prefs.remove(key);
-    } else {
-      await _prefs.setInt(key, minutes);
-    }
-    changes.value++;
-  }
+  Future<void> saveOvertimeMinutes(PayPeriod period, int? minutes) =>
+      sync.edit({_overtimeKey(period): minutes});
 
   Future<PayEstimate?> estimate(PayPeriod period) async {
-    final history = await rates();
+    final rows = await sync.rows();
+    final history = _rates(rows);
     if (history.isEmpty || history.first.effective.isAfter(period.start)) {
       return null;
     }
@@ -121,7 +113,7 @@ class PayStore {
       }
     }
     final deductions = rateFor(period.end);
-    final excluded = await _prefs.getStringList(_restDayKey(period));
+    final excluded = (rows[_restDayKey(period)]?.payload as List?)?.cast<String>();
     return PayEstimate(
       period,
       turns,
@@ -133,24 +125,28 @@ class PayStore {
       deductions.taxCode,
       excludedRestDays: excluded?.toSet() ?? {},
       scheduledRestDays: scheduledRestDays,
-      manualOvertimeMinutes: await _prefs.getInt(_overtimeKey(period)),
+      manualOvertimeMinutes: rows[_overtimeKey(period)]?.payload as int?,
       manualOvertimeRate: deductions.overtime,
     );
   }
 }
 
 class SavedPayslip {
-  const SavedPayslip(this.period, this.net, this.name, this.encodedFile);
+  const SavedPayslip(this.period, this.net, this.name, this.encodedFile,
+      {this.revision = ''});
+  final String revision;
   final PayPeriod period;
   final double net;
   final String name;
   final String encodedFile;
 
-  factory SavedPayslip.fromJson(Map<String, dynamic> json) => SavedPayslip(
+  factory SavedPayslip.fromJson(Map<String, dynamic> json,
+      {String revision = ''}) => SavedPayslip(
     PayPeriod(DateTime.parse(json['start'] as String)),
     (json['net'] as num).toDouble(),
     json['name'] as String,
-    json['file'] as String,
+    json['file'] as String? ?? '',
+    revision: revision,
   );
 
   Map<String, dynamic> toJson() => {

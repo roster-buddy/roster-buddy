@@ -11,6 +11,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/formatters/roster_date_format.dart';
 import 'pay_store.dart';
+import 'pay_sync.dart';
 import 'overtime_timesheet_section.dart';
 import 'payslip_pdf_stub.dart'
     if (dart.library.js_interop) 'payslip_pdf_web.dart';
@@ -135,6 +136,7 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
   late PayPeriod _period;
   late Future<PayEstimate?> _estimate;
   Timer? _rollover;
+  Timer? _payRefresh;
 
   @override
   void initState() {
@@ -142,6 +144,18 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     PayStore.changes.addListener(_refresh);
     _load();
+    _sync();
+    _payRefresh = Timer.periodic(const Duration(minutes: 2), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _sync();
+      }
+    });
+  }
+
+  void _sync() {
+    scheduleMicrotask(() {
+      if (mounted) unawaited(PayStore(widget.userId).sync.refresh());
+    });
   }
 
   void _load() {
@@ -190,6 +204,7 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sync();
     if (state == AppLifecycleState.resumed &&
         PayPeriod.shownOnHome(DateTime.now()).start != _period.start) {
       _refresh();
@@ -202,12 +217,14 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
     if (oldWidget.userId != widget.userId ||
         oldWidget.refreshVersion != widget.refreshVersion) {
       _load();
+      _sync();
     }
   }
 
   @override
   void dispose() {
     _rollover?.cancel();
+    _payRefresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     PayStore.changes.removeListener(_refresh);
     super.dispose();
@@ -228,15 +245,22 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                net == null
-                    ? (snapshot.connectionState == ConnectionState.waiting
-                          ? 'Calculating…'
-                          : snapshot.hasError || estimate != null
-                          ? 'Estimate unavailable'
-                          : 'Set up Pay Calculator')
-                    : payMoney(net),
-                style: Theme.of(context).textTheme.headlineSmall,
+              ValueListenableBuilder<PayStatus>(
+                valueListenable: PayStore(widget.userId).sync.status,
+                builder: (context, status, _) => Text(
+                  net != null ? payMoney(net)
+                      : snapshot.connectionState == ConnectionState.waiting
+                      ? 'Calculating…'
+                      : snapshot.hasError || estimate != null
+                      ? 'Estimate unavailable'
+                      : switch (status) {
+                          PayStatus.checking => 'Checking pay settings…',
+                          PayStatus.pending => 'Pay sync pending',
+                          PayStatus.conflict => 'Review pay changes',
+                          PayStatus.synced => 'Set up Pay Calculator',
+                        },
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
               ),
               Text(
                 homePaydayLabel(_period),
@@ -308,6 +332,25 @@ class PayCalculatorPage extends StatefulWidget {
 class _PayCalculatorPageState extends State<PayCalculatorPage> {
   late PayPeriod _period = widget.initialPeriod;
   late Future<PayEstimate?> _estimate = widget.store.estimate(_period);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.sync.changes.addListener(_reload);
+    scheduleMicrotask(() {
+      if (mounted) unawaited(widget.store.sync.refresh());
+    });
+  }
+
+  void _reload() {
+    if (mounted) _select(_period);
+  }
+
+  @override
+  void dispose() {
+    widget.store.sync.changes.removeListener(_reload);
+    super.dispose();
+  }
 
   void _select(PayPeriod period) => setState(() {
     _period = period;
@@ -386,6 +429,7 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                     ],
                   ),
                 ),
+                _PaySyncLine(widget.store.sync),
                 if (loading)
                   const LinearProgressIndicator()
                 else if (snapshot.hasError)
@@ -762,6 +806,22 @@ class _PaySettingsPage extends StatefulWidget {
 class _PaySettingsPageState extends State<_PaySettingsPage> {
   late Future<List<PayRates>> _history = widget.store.rates();
 
+  @override
+  void initState() {
+    super.initState();
+    widget.store.sync.changes.addListener(_reload);
+  }
+
+  void _reload() {
+    if (mounted) setState(() => _history = widget.store.rates());
+  }
+
+  @override
+  void dispose() {
+    widget.store.sync.changes.removeListener(_reload);
+    super.dispose();
+  }
+
   Future<void> _edit(PayRates? rate, {PayRates? startingValues}) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
@@ -797,9 +857,7 @@ class _PaySettingsPageState extends State<_PaySettingsPage> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
-              'Pay settings are saved for your account on this device.',
-            ),
+            _PaySyncLine(widget.store.sync),
             const SizedBox(height: 12),
             for (final rate in entries.reversed)
               Card(
@@ -970,6 +1028,22 @@ class _PayslipsPage extends StatefulWidget {
 class _PayslipsPageState extends State<_PayslipsPage> {
   late Future<List<SavedPayslip>> _slips = widget.store.payslips();
 
+  @override
+  void initState() {
+    super.initState();
+    widget.store.sync.changes.addListener(_reload);
+  }
+
+  void _reload() {
+    if (mounted) setState(() => _slips = widget.store.payslips());
+  }
+
+  @override
+  void dispose() {
+    widget.store.sync.changes.removeListener(_reload);
+    super.dispose();
+  }
+
   Future<void> _add() async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
@@ -981,7 +1055,23 @@ class _PayslipsPageState extends State<_PayslipsPage> {
       setState(() => _slips = widget.store.payslips());
   }
 
+  String? _opening;
+
   void _open(SavedPayslip slip) async {
+    if (_opening != null) return;
+    setState(() => _opening = slip.revision);
+    try {
+      slip = await widget.store.withAttachment(slip);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Could not load the original. Reconnect and refresh payslips.'),
+      ));
+      return;
+    } finally {
+      if (mounted) setState(() => _opening = null);
+    }
+    if (!mounted) return;
     final viewEstimate = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(builder: (_) => _PayslipDetail(slip: slip)),
     );
@@ -1008,7 +1098,7 @@ class _PayslipsPageState extends State<_PayslipsPage> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('Payslips are saved for your account on this device.'),
+            _PaySyncLine(widget.store.sync),
             if (items.isEmpty)
               const ListTile(title: Text('No payslips saved yet')),
             for (final slip in items)
@@ -1016,7 +1106,10 @@ class _PayslipsPageState extends State<_PayslipsPage> {
                 child: ListTile(
                   title: Text('Period ending ${displayDate(slip.period.end)}'),
                   subtitle: Text('Actual take-home ${payMoney(slip.net)}'),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: _opening == slip.revision
+                      ? const SizedBox.square(dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.chevron_right),
                   onTap: () => _open(slip),
                 ),
               ),
@@ -1262,4 +1355,100 @@ class _PayslipDetailState extends State<_PayslipDetail> {
       ),
     );
   }
+}
+
+class _PaySyncLine extends StatelessWidget {
+  const _PaySyncLine(this.sync);
+  final PaySync sync;
+
+  String _describe(String key, PayRow row) {
+    final value = row.payload;
+    if (value == null) return key.startsWith('rate.') ? 'Removed' : 'Use roster hours';
+    if (key.startsWith('rate.')) {
+      final rate = PayRates.fromJson(value);
+      return [
+        'Tax code ${rate.taxCode}',
+        for (var i = 0; i < PayRates.labels.length; i++)
+          '${PayRates.labels[i]}  ${payMoney(rate.amounts[i])}',
+      ].join('\n');
+    }
+    if (key.startsWith('slip.')) {
+      return '${payMoney(value['net'])}  ${value['name']}';
+    }
+    if (value is List) return value.isEmpty ? 'None excluded' : value.join(', ');
+    return '$value minutes';
+  }
+
+  Future<void> _review(BuildContext context) async {
+    if (sync.conflicts.isEmpty) return;
+    final key = sync.conflicts.keys.first;
+    final server = sync.conflicts[key]!;
+    try {
+      final local = (await sync.rows())[key]!;
+      if (!context.mounted) return;
+      final label = switch (key.split('.').first) {
+        'rate' => 'Pay settings',
+        'slip' => 'Payslip',
+        'excluded-rest-days' => 'Excluded rest days',
+        _ => 'Overtime',
+      };
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('$label · ${key.split('.').last}'),
+          content: SingleChildScrollView(child: Text(
+            'These versions differ. The one you keep will replace the other.\n\n'
+            'This device\n${_describe(key, local)}\n\n'
+            'Your account\n${_describe(key, server)}',
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context),
+                child: const Text('Decide later')),
+            TextButton(onPressed: () => Navigator.pop(context, false),
+                child: const Text('Keep account version')),
+            TextButton(onPressed: () => Navigator.pop(context, true),
+                child: const Text('Keep this device’s version')),
+          ],
+        ),
+      );
+      if (choice != null) {
+        await sync.resolve(key, local, server, keepLocal: choice);
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not apply the choice. Please review again.'),
+        ));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<PayStatus>(
+    valueListenable: sync.status,
+    builder: (context, status, _) {
+      final review = status == PayStatus.conflict;
+      final busy = status == PayStatus.checking;
+      return ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(switch (status) {
+          PayStatus.synced => Icons.cloud_done_outlined,
+          PayStatus.checking => Icons.sync,
+          PayStatus.pending => Icons.cloud_off_outlined,
+          PayStatus.conflict => Icons.warning_amber_rounded,
+        }, color: status == PayStatus.synced ? _green : null),
+        title: Text(switch (status) {
+          PayStatus.synced => 'Pay synced to your account',
+          PayStatus.checking => 'Syncing pay…',
+          PayStatus.pending => 'Pay sync pending · showing local data',
+          PayStatus.conflict => 'Different pay details on another device',
+        }),
+        trailing: busy ? null : TextButton(
+          onPressed: () => review ? _review(context) : sync.refresh(),
+          child: Text(review ? 'Review' : 'Sync now'),
+        ),
+      );
+    },
+  );
 }
