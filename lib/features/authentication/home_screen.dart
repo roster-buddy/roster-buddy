@@ -59,6 +59,8 @@ import '../../core/services/sunday_availability_service.dart';
 import '../../core/services/shift_swap_service.dart';
 import '../upload/upload_service.dart';
 import '../smart_scan/scan_review_page.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../settings/home_release_check.dart';
 import '../settings/settings_page.dart';
 
 const _rdwRequestType = 'TYPE=Rest day work request';
@@ -845,6 +847,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final List<Widget> pages = [
       _DashboardPage(
+        homeSelected: _selectedIndex == 0,
         connection: _connection,
         onUpload: _openUploadPicker,
         onCalendarAction: _openCalendarAction,
@@ -2896,6 +2899,7 @@ typedef _DashboardDayData = ({
 
 class _DashboardPage extends StatefulWidget {
   const _DashboardPage({
+    this.homeSelected,
     this.connection,
     required this.onUpload,
     required this.onCalendarAction,
@@ -2903,6 +2907,9 @@ class _DashboardPage extends StatefulWidget {
     required this.refreshVersion,
   });
 
+  // The Upload slot also builds a dashboard in the IndexedStack. Only
+  // the actual Home slot owns the release check.
+  final bool? homeSelected;
   final VoidCallback onUpload;
   final void Function(DateTime date, _CalendarDayAction action)
   onCalendarAction;
@@ -3300,6 +3307,11 @@ class _DashboardPageState extends State<_DashboardPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (kIsWeb && widget.homeSelected != null)
+                  HomeReleaseCheck(
+                    online: user != null && !_offline && networkAvailable(),
+                    ready: widget.homeSelected == true && !_isLoading,
+                  ),
                 Row(children: [
                   Expanded(child: Text(
                     _greeting(user?.userMetadata),
