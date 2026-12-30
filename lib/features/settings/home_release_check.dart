@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/app_build.dart';
+import '../../core/widgets/roster_navigation.dart' show rosterSyncStatus;
 import 'update_stub.dart' if (dart.library.js_interop) 'update_web.dart';
 
 /// Releases are GitHub run number and attempt, not decimal numbers.
@@ -27,6 +28,7 @@ class HomeReleaseCheck extends StatefulWidget {
     super.key,
     required this.online,
     required this.ready,
+    this.refreshVersion = 0,
     this.current = AppBuild.number,
     this.check = checkRelease,
     this.install = installRelease,
@@ -35,6 +37,7 @@ class HomeReleaseCheck extends StatefulWidget {
 
   final bool online;
   final bool ready;
+  final int refreshVersion;
   final String current;
   final Future<String> Function() check;
   final Future<void> Function(String) install;
@@ -57,10 +60,12 @@ class _HomeReleaseCheckState extends State<HomeReleaseCheck> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _requestCheck);
+    rosterSyncStatus.addListener(_syncChanged);
   }
 
   @override
   void dispose() {
+    rosterSyncStatus.removeListener(_syncChanged);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -69,7 +74,17 @@ class _HomeReleaseCheckState extends State<HomeReleaseCheck> {
   void didUpdateWidget(HomeReleaseCheck oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.online) _available = null;
-    if (widget.online && !oldWidget.online) _needsCheck = true;
+    if (widget.online && (!oldWidget.online ||
+        oldWidget.refreshVersion != widget.refreshVersion)) {
+      _needsCheck = true;
+    }
+  }
+
+  void _syncChanged() {
+    // The saved roster refreshes independently of the dashboard. Check on
+    // success even when it has no changes and Home never rebuilds.
+    final sync = rosterSyncStatus.value;
+    if (sync.ok && !sync.checking && sync.last != null) _requestCheck();
   }
 
   void _requestCheck() {
@@ -95,10 +110,13 @@ class _HomeReleaseCheckState extends State<HomeReleaseCheck> {
     if (_needsCheck) {
       _needsCheck = false;
       _checking = true;
-      _available = null;
       try {
         final number = await widget.check().timeout(const Duration(seconds: 10));
-        if (_active && newerRelease(number, widget.current)) _available = number;
+        // Keep a confirmed upgrade while a sheet is open, even if the
+        // next request fails or another server briefly serves an older build.
+        if (_active && newerRelease(number, _available ?? widget.current)) {
+          _available = number;
+        }
       } catch (_) {
         // A missed release check must not put the roster in offline mode.
       } finally {
@@ -109,7 +127,7 @@ class _HomeReleaseCheckState extends State<HomeReleaseCheck> {
 
     if (!mounted) return;
     final number = _available;
-    if (!_active || _needsCheck || !widget.ready || number == null ||
+    if (!_active || !widget.ready || number == null ||
         number == _offered || ModalRoute.isCurrentOf(context) != true) {
       return;
     }

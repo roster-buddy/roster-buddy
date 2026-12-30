@@ -3311,6 +3311,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                   HomeReleaseCheck(
                     online: user != null && !_offline && networkAvailable(),
                     ready: widget.homeSelected == true && !_isLoading,
+                    refreshVersion: _dashboardLoadGeneration,
                   ),
                 Row(children: [
                   Expanded(child: Text(

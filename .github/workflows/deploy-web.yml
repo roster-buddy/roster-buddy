@@ -250,3 +250,27 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify the published update number
+        env:
+          ROSTER_PAGE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          expected = os.environ['GITHUB_RUN_NUMBER'] + '.' + os.environ['GITHUB_RUN_ATTEMPT']
+          base = os.environ['ROSTER_PAGE'].rstrip('/') + '/roster-release.json'
+          for attempt in range(6):
+              if attempt:
+                  time.sleep(10)
+              try:
+                  url = base + '?check=' + str(int(time.time() * 1000))
+                  with urllib.request.urlopen(url, timeout=8) as response:
+                      number = json.load(response)['number']
+                  if number == expected:
+                      print('Live update check returned', expected)
+                      break
+                  print('Waiting for the published release number to change')
+              except (OSError, ValueError, KeyError, TypeError):
+                  print('Release file temporarily unavailable')
+          else:
+              raise SystemExit('Published update number could not be verified for ' + expected)
+          PY
