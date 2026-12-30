@@ -172,6 +172,7 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
             await prefs.setStringList('pay_$uid', [
               localPayDate(period.start), homePaydayLabel(period), payMoney(net),
               payMoney(estimate.projected.gross), DateTime.now().toString().substring(0, 16),
+              if (estimate.hpaNote != null) estimate.hpaNote!,
               if (estimate.plannedRestDays.isNotEmpty) 'Includes scheduled rest-day working',
             ]);
           } else {
@@ -265,6 +266,7 @@ class _HomePayCardState extends State<HomePayCard> with WidgetsBindingObserver {
               Text(
                 homePaydayLabel(_period),
               ),
+              if (estimate?.hpaNote != null) Text(estimate!.hpaNote!),
               if (estimate?.plannedRestDays.isNotEmpty == true)
                 const Text('Includes scheduled rest-day working'),
             ],
@@ -484,13 +486,21 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
                             estimate.flatPayFor(estimate.sundays),
                             subtitle: _worked(estimate.sundays.length),
                           ),
-                        _amount('Gross pay', estimate.gross),
-                        if (estimate.plannedRestDays.isNotEmpty) ...[
+                        if (estimate.hpa != null) _hpaLine(estimate),
+                        _amount(estimate.includesHpaEstimate ? 'Gross before HPA' : 'Gross pay',
+                            estimate.gross),
+                        if (estimate.plannedRestDays.isNotEmpty || estimate.includesHpaEstimate) ...[
                           _amount('Projected gross pay', estimate.projected.gross),
                         ],
                       ],
                     ),
                   ),
+                  if (estimate.includesHpaEstimate)
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text('Estimated EU holiday pay is included in the projection only. '
+                          'Tap the HPA line to enter the confirmed gross amount.'),
+                    ),
                   Card(
                     child: ExpansionTile(
                       title: const Text('Deductions'),
@@ -554,6 +564,30 @@ class _PayCalculatorPageState extends State<PayCalculatorPage> {
       ),
     ),
   );
+
+  Widget _hpaLine(PayEstimate estimate) {
+    final hpa = estimate.hpa!;
+    final amount = hpa.input.actual ?? hpa.forecast;
+    if (amount == null) {
+      return ListTile(
+        title: const Text('EU holiday pay (HPA)'),
+        subtitle: Text('Not included · ${hpa.periods}/13 periods available'),
+        trailing: const Icon(Icons.info_outline),
+        onTap: () => _editHpa(estimate),
+      );
+    }
+    return _amount('EU holiday pay (HPA)', amount,
+      subtitle: hpa.input.actual != null ? 'Confirmed' : 'Estimate',
+      onTap: () => _editHpa(estimate),
+    );
+  }
+
+  Future<void> _editHpa(PayEstimate estimate) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _HpaDialog(estimate: estimate, store: widget.store),
+    );
+  }
 
   Future<void> _editOvertime(PayEstimate estimate) async {
     final form = GlobalKey<FormState>();
@@ -1372,6 +1406,15 @@ class _PaySyncLine extends StatelessWidget {
           '${PayRates.labels[i]}  ${payMoney(rate.amounts[i])}',
       ].join('\n');
     }
+    if (key.startsWith('hpa.')) {
+      final input = HpaInput.fromJson(value);
+      return [
+        if (input.actual != null) 'Confirmed ${payMoney(input.actual!)}'
+        else 'Estimate',
+        input.includeBriefings ? 'With briefings' : 'Without briefings',
+        'Arrears ${payMoney(input.arrears)}',
+      ].join('\n');
+    }
     if (key.startsWith('slip.')) {
       return '${payMoney(value['net'])}  ${value['name']}';
     }
@@ -1389,6 +1432,7 @@ class _PaySyncLine extends StatelessWidget {
       final label = switch (key.split('.').first) {
         'rate' => 'Pay settings',
         'slip' => 'Payslip',
+        'hpa' => 'EU holiday pay (HPA)',
         'excluded-rest-days' => 'Excluded rest days',
         _ => 'Overtime',
       };
@@ -1451,4 +1495,135 @@ class _PaySyncLine extends StatelessWidget {
       );
     },
   );
+}
+
+class _HpaDialog extends StatefulWidget {
+  const _HpaDialog({required this.estimate, required this.store});
+  final PayEstimate estimate;
+  final PayStore store;
+
+  @override
+  State<_HpaDialog> createState() => _HpaDialogState();
+}
+
+class _HpaDialogState extends State<_HpaDialog> {
+  HpaEstimate get _hpa => widget.estimate.hpa!;
+  HpaInput get _input => _hpa.input;
+  late bool _briefings = _input.includeBriefings;
+  late String _arrears = _input.arrears.toStringAsFixed(2);
+  late String _actual = _input.actual?.toStringAsFixed(2) ?? '';
+  final _form = GlobalKey<FormState>();
+  bool _saving = false;
+  String? _error;
+
+  HpaInput get _edited => HpaInput(
+    priorEstimate: _input.priorEstimate,
+    withBriefings: _input.withBriefings,
+    includeBriefings: _briefings,
+    arrears: _readAmount(_arrears) ?? 0,
+    actual: _readAmount(_actual),
+  );
+
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      await widget.store.saveHpa(widget.estimate.period, _edited);
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Could not save EU holiday pay. Please try again.';
+        });
+      }
+    }
+  }
+
+  Widget _moneyField(String label, String initial, ValueChanged<String> change) =>
+      TextFormField(
+        enabled: !_saving,
+        initialValue: initial,
+        decoration: InputDecoration(labelText: label, prefixText: '£ '),
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        validator: (value) {
+          final text = (value ?? '').trim();
+          if (text.isEmpty) return null;
+          return RegExp(r'^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$').hasMatch(text)
+              && _readAmount(text) != null ? null : 'Enter pounds and pence';
+        },
+        onChanged: (value) => setState(() => change(value)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final period = widget.estimate.period;
+    final reference = period.hpaReference;
+    final prior = _input.priorEstimate;
+    final forecast = HpaEstimate(_edited, periods: _hpa.periods,
+        overtime: _hpa.overtime, restDays: _hpa.restDays,
+        sundays: _hpa.sundays, briefings: _hpa.briefings).forecast;
+    return AlertDialog(
+      title: const Text('EU holiday pay (HPA)'),
+      scrollable: true,
+      content: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Payday ${displayDate(period.payday)}',
+                style: Theme.of(context).textTheme.titleMedium),
+            const Text('Second scheduled payday, before bank holiday changes.'),
+            const SizedBox(height: 14),
+            if (prior != null) ...[
+              const Text('Provisional estimate from prior payslips and timesheets.'),
+              const SizedBox(height: 8),
+              Text('Without briefings  ${payMoney(prior)}'),
+              if (_input.withBriefings != null)
+                Text('With briefings  ${payMoney(_input.withBriefings!)}'),
+            ] else ...[
+              const Text('Provisional method · 4/52 of eligible extra earnings'),
+              Text('${displayDate(reference.first.start)} – ${displayDate(reference.last.end)}'),
+              const SizedBox(height: 8),
+              if (_hpa.periods < 13)
+                Text('Only ${_hpa.periods}/13 periods available. Check for missing '
+                    'roster dates, times or pay rates. No partial estimate is added.')
+              else ...[
+                Text('Overtime including RDW  ${payMoney(_hpa.overtime)}'),
+                Text('Rest-day payments  ${payMoney(_hpa.restDays)}'),
+                Text('Sunday payments  ${payMoney(_hpa.sundays)}'),
+                Text('Briefings  ${payMoney(_hpa.briefings)}'),
+              ],
+              _moneyField('Extra eligible arrears', _arrears, (v) => _arrears = v),
+              const Text('Only add arrears missing from the recorded earnings.'),
+            ],
+            if (prior == null || _input.withBriefings != null)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Include briefings'),
+                value: _briefings,
+                onChanged: _saving ? null : (v) => setState(() => _briefings = v),
+              ),
+            if (forecast != null)
+              Text('Estimated gross  ${payMoney(forecast)}',
+                  style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            _moneyField('Confirmed HPA gross', _actual, (v) => _actual = v),
+            const Text('Leave blank until the payslip arrives. A confirmed figure '
+                'replaces the estimate. Enter 0 if no HPA was paid.'),
+            if (forecast != null && _edited.actual != null)
+              Text('Difference  ${payMoney(_edited.actual! - forecast)}'),
+            if (_error != null)
+              Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: _saving ? null : _save, child: const Text('Save')),
+      ],
+    );
+  }
 }

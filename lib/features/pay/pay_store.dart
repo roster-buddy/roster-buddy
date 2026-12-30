@@ -68,26 +68,71 @@ class PayStore {
   Future<void> saveOvertimeMinutes(PayPeriod period, int? minutes) =>
       sync.edit({_overtimeKey(period): minutes});
 
+  String _hpaKey(PayPeriod period) => 'hpa.${payDateKey(period.start)}';
+
+  Future<void> saveHpa(PayPeriod period, HpaInput input) {
+    if (!period.isHpaPeriod) throw ArgumentError('Not the annual HPA period');
+    return sync.edit({_hpaKey(period): input.toJson()});
+  }
+
   Future<PayEstimate?> estimate(PayPeriod period) async {
     final rows = await sync.rows();
     final history = _rates(rows);
     if (history.isEmpty || history.first.effective.isAfter(period.start)) {
       return null;
     }
+    final roster = await _roster(period.start, period.end);
+    final hpa = period.isHpaPeriod ? await _holidayPay(period, rows, history) : null;
+    return _calculate(period, rows, history, roster, hpa: hpa);
+  }
 
-    PayRates rateFor(DateTime day) =>
-        history.lastWhere((rate) => !rate.effective.isAfter(day));
-
+  Future<_PayRoster> _roster(DateTime start, DateTime end) async {
     Map<String, Duty> base = {};
     Map<String, Duty> allocated = {};
     final duties = await DutyResolver().getResolvedDutiesForRange(
-      period.start,
-      period.end,
+      start, end,
       onRosterVersions: (baseline, allocations) {
         base = baseline;
         allocated = allocations;
       },
     );
+    return (duties: duties, base: base, allocated: allocated);
+  }
+
+  Future<HpaEstimate> _holidayPay(
+    PayPeriod target, PayRows rows, List<PayRates> history,
+  ) async {
+    final input = HpaInput.fromJson(rows[_hpaKey(target)]?.payload);
+    if (input.priorEstimate != null) return HpaEstimate(input);
+    final now = DateTime.now();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final periods = target.hpaReference.where((p) =>
+        p.end.isBefore(today) && !history.first.effective.isAfter(p.start)).toList();
+    final completed = <PayEstimate>[];
+    // Short batches keep multiple roster versions below the API row limit.
+    // No recursive estimates, payslip reads or annual queries on other paydays.
+    for (var i = 0; i < periods.length; i += 4) {
+      final batch = periods.skip(i).take(4);
+      try {
+        final roster = await _roster(batch.first.start, batch.last.end)
+            .timeout(const Duration(seconds: 15));
+        for (final p in batch) {
+          if (!hasHpaHistory(p, roster.duties)) continue;
+          completed.add(_calculate(p, rows, history, roster));
+        }
+      } catch (_) {
+        // Don't treat failed history reads as zero earnings, or lose regular pay.
+        break;
+      }
+    }
+    return HpaEstimate.fromHistory(input, target, completed);
+  }
+
+  PayEstimate _calculate(PayPeriod period, PayRows rows, List<PayRates> history,
+      _PayRoster roster, {HpaEstimate? hpa}) {
+    PayRates rateFor(DateTime day) =>
+        history.lastWhere((rate) => !rate.effective.isAfter(day));
+    final (:duties, :base, :allocated) = roster;
     final turns = <PayTurn>[];
     final scheduledRestDays = <PayTurn>[];
     final now = DateTime.now();
@@ -123,6 +168,7 @@ class PayStore {
       deductions.other,
       deductions.safetyBrief,
       deductions.taxCode,
+      hpa: hpa,
       excludedRestDays: excluded?.toSet() ?? {},
       scheduledRestDays: scheduledRestDays,
       manualOvertimeMinutes: rows[_overtimeKey(period)]?.payload as int?,
@@ -156,3 +202,9 @@ class SavedPayslip {
     'file': encodedFile,
   };
 }
+
+typedef _PayRoster = ({
+  Map<String, Duty> duties,
+  Map<String, Duty> base,
+  Map<String, Duty> allocated,
+});

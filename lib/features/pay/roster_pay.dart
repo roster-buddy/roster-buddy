@@ -103,8 +103,26 @@ class PayPeriod {
   }
 
   DateTime get end => start.add(const Duration(days: 27));
+  DateTime get scheduledPayday => end.add(const Duration(days: 6));
+
+  // Count the four-weekly slots before moving any bank holiday payment.
+  bool get isHpaPeriod =>
+      offset(-1).scheduledPayday.year == scheduledPayday.year &&
+      offset(-2).scheduledPayday.year != scheduledPayday.year;
+
+  // Provisional cut-off pending reconciliation with the HPA payslip.
+  // Use exactly 13 periods even in years with 14 pay dates.
+  List<PayPeriod> get hpaReference {
+    final december = DateTime.utc(scheduledPayday.year - 1, 12);
+    var last = offset(-1);
+    while (!last.end.isBefore(december)) {
+      last = last.offset(-1);
+    }
+    return List.generate(13, (index) => last.offset(index - 12));
+  }
+
   DateTime get payday {
-    var day = end.add(const Duration(days: 6));
+    var day = scheduledPayday;
     while (day.weekday >= DateTime.saturday || _isEnglandWalesBankHoliday(day)) {
       day = day.subtract(const Duration(days: 1));
     }
@@ -435,6 +453,8 @@ class PayEstimate {
     this.scheduledRestDays = const [],
     this.manualOvertimeMinutes,
     this.manualOvertimeRate = 0,
+    this.hpa,
+    this.isProjection = false,
   });
 
   final PayPeriod period;
@@ -443,6 +463,23 @@ class PayEstimate {
   final List<PayTurn> scheduledRestDays;
   final int? manualOvertimeMinutes;
   final double manualOvertimeRate;
+  final HpaEstimate? hpa;
+  final bool isProjection;
+
+  double get hpaGross {
+    if (hpa == null || !period.isHpaPeriod) return 0;
+    return hpa!.input.actual ?? (isProjection ? hpa!.forecast : null) ?? 0;
+  }
+
+  bool get includesHpaEstimate => period.isHpaPeriod && hpa != null &&
+      hpa!.input.actual == null && hpa!.forecast != null;
+
+  String? get hpaNote {
+    if (hpa == null || !period.isHpaPeriod) return null;
+    if (hpa!.input.actual != null) return 'EU holiday pay · payslip amount';
+    if (hpa!.forecast == null) return 'EU holiday pay not included · check history';
+    return 'Includes estimated EU holiday pay';
+  }
 
   List<PayTurn> get turns => rosteredTurns
       .where(
@@ -462,6 +499,7 @@ class PayEstimate {
     other, safetyBrief, taxCode, excludedRestDays: excludedRestDays,
     manualOvertimeMinutes: manualOvertimeMinutes,
     manualOvertimeRate: manualOvertimeRate,
+    hpa: hpa, isProjection: true,
   );
 
   List<PayTurn> get breakdownTurns => [...turns, ...plannedRestDays]
@@ -485,7 +523,7 @@ class PayEstimate {
       ? overtime.fold(0.0, (sum, turn) => sum + turn.overtimePay)
       : overtimeMinutes * manualOvertimeRate / 60;
 
-  double get gross => basic + safetyBrief + overtimePay + flatPayFor(turns);
+  double get gross => basic + safetyBrief + overtimePay + flatPayFor(turns) + hpaGross;
   double get taxable => math.max(0.0, gross - brass - pension);
 
   bool get supportsNet =>
@@ -538,4 +576,90 @@ bool matchesUncodedOvertime(Duty? duty, Duty? base, Duty? allocation, {
       rosteredOn: rosteredOn, rosteredOff: rosteredOff,
       workedOn: workedOn, workedOff: workedOff,
       expectedOvertime: expectedOvertime).isEmpty;
+}
+
+/// Only inputs sync. A calculated forecast is rebuilt from the driver's
+/// own four-weekly records and can never become another year's baseline.
+class HpaInput {
+  const HpaInput({
+    this.priorEstimate,
+    this.withBriefings,
+    this.includeBriefings = false,
+    this.arrears = 0,
+    this.actual,
+  });
+
+  final double? priorEstimate;
+  final double? withBriefings;
+  final bool includeBriefings;
+  final double arrears;
+  final double? actual;
+
+  factory HpaInput.fromJson(Map<String, dynamic>? json) => HpaInput(
+    priorEstimate: (json?['priorEstimate'] as num?)?.toDouble(),
+    withBriefings: (json?['withBriefings'] as num?)?.toDouble(),
+    includeBriefings: json?['includeBriefings'] == true,
+    arrears: (json?['arrears'] as num?)?.toDouble() ?? 0,
+    actual: (json?['actual'] as num?)?.toDouble(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (priorEstimate != null) 'priorEstimate': priorEstimate,
+    if (withBriefings != null) 'withBriefings': withBriefings,
+    'includeBriefings': includeBriefings,
+    'arrears': arrears,
+    if (actual != null) 'actual': actual,
+  };
+}
+
+class HpaEstimate {
+  const HpaEstimate(this.input, {this.periods = 0, this.overtime = 0,
+    this.restDays = 0, this.sundays = 0, this.briefings = 0});
+
+  final HpaInput input;
+  final int periods;
+  final double overtime, restDays, sundays, briefings;
+
+  factory HpaEstimate.fromHistory(
+    HpaInput input, PayPeriod target, Iterable<PayEstimate> history,
+  ) {
+    final expected = target.hpaReference.map((p) => payDateKey(p.start)).toSet();
+    var overtime = 0.0, restDays = 0.0, sundays = 0.0, briefings = 0.0;
+    for (final period in history) {
+      if (period.isProjection || !expected.remove(payDateKey(period.period.start))) {
+        continue;
+      }
+      // Use the same manual overtime override and RDW exclusions as Pay.
+      // Never use gross, scheduled RDW, basic pay or a previous HPA payment.
+      overtime += period.overtimePay;
+      restDays += period.flatPayFor(period.restDays);
+      sundays += period.flatPayFor(period.sundays);
+      briefings += period.safetyBrief;
+    }
+    return HpaEstimate(input, periods: 13 - expected.length, overtime: overtime,
+        restDays: restDays, sundays: sundays, briefings: briefings);
+  }
+
+  double? get forecast {
+    if (input.priorEstimate != null) {
+      return input.includeBriefings
+          ? input.withBriefings ?? input.priorEstimate : input.priorEstimate;
+    }
+    if (periods != 13) return null;
+    final eligible = overtime + restDays + sundays + input.arrears +
+        (input.includeBriefings ? briefings : 0);
+    return (eligible * 100 * 4 / 52).round() / 100;
+  }
+}
+
+bool hasHpaHistory(PayPeriod period, Map<String, Duty> duties) {
+  for (var i = 0; i < 28; i++) {
+    final day = period.start.add(Duration(days: i));
+    final duty = duties[payDateKey(day)];
+    if (duty == null || duty.dutyType == DutyType.unknown ||
+        (duty.dutyType.countsAsWorking && !duty.hasTimes)) {
+      return false;
+    }
+  }
+  return true;
 }
