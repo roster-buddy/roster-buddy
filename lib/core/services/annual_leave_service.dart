@@ -171,25 +171,36 @@ class AnnualLeaveService {
         )
         .eq('user_id', user.id)
         .eq('status', 'manual_review')
-        .order('leave_date');
+        .order('leave_date', ascending: true);
 
-    return response
-        .whereType<Map<String, dynamic>>()
-        .map(Map<String, dynamic>.from)
-        .toList(growable: false);
+    return soonestAdvanceRequestsFirst(
+      response.whereType<Map<String, dynamic>>().map(Map<String, dynamic>.from),
+    );
   }
 
   Future<List<Map<String, dynamic>>> getDueAdvanceFloatingRequests() async {
     final User? user = _supabase.auth.currentUser;
     if (user == null) return [];
     final now = DateTime.now().toUtc();
-    return await _supabase
+    final rows = await _supabase
         .from('annual_leave_scheduled_requests')
         .select('leave_date')
         .eq('user_id', user.id)
         .eq('status', 'manual_review')
         .lte('scheduled_for', now.toIso8601String())
-        .order('leave_date');
+        .order('leave_date', ascending: true);
+    return soonestAdvanceRequestsFirst(rows);
+  }
+
+  /// Keep the tracked list and its bell reminders in the same order.
+  /// The database returns leave_date as a zero-padded ISO calendar date.
+  static List<Map<String, dynamic>> soonestAdvanceRequestsFirst(
+    Iterable<Map<String, dynamic>> rows,
+  ) {
+    String dateKey(Map<String, dynamic> row) =>
+        row['leave_date']?.toString() ?? '9999-12-31';
+    return rows.toList(growable: false)
+      ..sort((a, b) => dateKey(a).compareTo(dateKey(b)));
   }
 
   Future<String> recordAdvanceFloatingLeaveOutcome({
