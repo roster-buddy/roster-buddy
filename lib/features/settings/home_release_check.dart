@@ -107,6 +107,7 @@ class _HomeReleaseCheckState extends State<HomeReleaseCheck> {
       }
     }
 
+    if (!mounted) return;
     final number = _available;
     if (!_active || _needsCheck || !widget.ready || number == null ||
         number == _offered || ModalRoute.isCurrentOf(context) != true) {

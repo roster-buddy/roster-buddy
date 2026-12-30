@@ -35,6 +35,7 @@ void main() {
 
   testWidgets('checks alongside loading, waits for Home, Later suppresses repeats',
       (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     var checks = 0;
     Future<String> check() async {
       checks++;
@@ -62,6 +63,7 @@ void main() {
   });
 
   testWidgets('offline launch, reconnect and current release are quiet', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     var checks = 0;
     Future<String> check() async {
       checks++;
@@ -79,6 +81,7 @@ void main() {
 
   testWidgets('check failure is silent and a resume can find a new release',
       (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     var calls = 0;
     await tester.pumpWidget(home(check: () async {
       if (++calls == 1) throw StateError('No connection');
@@ -95,7 +98,26 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('background launch waits for the app to become active', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    var checks = 0;
+    await tester.pumpWidget(home(check: () async {
+      checks++;
+      return '500.1';
+    }));
+    await tester.pumpAndSettle();
+    expect(checks, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(checks, 1);
+    expect(find.text('Update available'), findsOneWidget);
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a delayed check never covers an open editor', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final result = Completer<String>();
     await tester.pumpWidget(home(check: () => result.future));
     final nav = Navigator.of(tester.element(find.text('Home')));
@@ -115,6 +137,7 @@ void main() {
   });
 
   testWidgets('Update now restarts only after installation succeeds', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final installed = Completer<void>();
     var restarts = 0;
     final versions = <String>[];
@@ -141,6 +164,7 @@ void main() {
 
   testWidgets('installation failure allows retry or Later without a reload',
       (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(home(
       check: () async => '500.1',
       install: (_) async => throw StateError('Connection lost'),
