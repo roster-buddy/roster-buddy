@@ -89,7 +89,7 @@ class RosterNavigationController extends ChangeNotifier {
   Object? _owner;
   Future<void> Function(int)? _select;
   int _index = 0;
-  bool _busy = false;
+  bool _returningHome = false;
   bool _disposed = false;
   bool _refreshScheduled = false;
 
@@ -135,23 +135,26 @@ class RosterNavigationController extends ChangeNotifier {
     final home = _home;
     final owner = _owner;
     final navigator = home?.navigator;
-    if (_busy || home == null || navigator == null || !active) return;
-    _busy = true;
+    if (_returningHome || home == null || navigator == null || !active) return;
+    _returningHome = true;
     try {
       final routeObserver = observer as _RosterRouteObserver;
       while (active && _owner == owner && !home.isCurrent) {
         final before = routeObserver.top;
-        if (before == null || before == home) return;
-        final handled = await navigator.maybePop();
-        if (!handled || identical(before, routeObserver.top)) return;
-        // Let any page/sheet completion callbacks finish before another pop.
+        if (before == null || before == home || !before.isCurrent) return;
+        if (!await navigator.maybePop()) return;
+        // A vetoed pop can also return true. Check the actual route after
+        // the frame, once the sheet and its observer have both updated.
         await WidgetsBinding.instance.endOfFrame;
-      }
-      if (active && _owner == owner && home.isCurrent) {
-        await _select?.call(destination);
+        if (before.isCurrent) return;
       }
     } finally {
-      _busy = false;
+      _returningHome = false;
+    }
+    // Upload can remain pending throughout the native picker and scan review.
+    // Only serialise the pops. A pending tab must never lock the other tabs.
+    if (active && _owner == owner && home.isCurrent) {
+      await _select?.call(destination);
     }
   }
 

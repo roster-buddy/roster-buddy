@@ -29,12 +29,16 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
   late final TextEditingController _date, _pay, _turn, _on, _off;
   late DutyType _type;
   String? _specialCode;
+  late bool _amended;
+  late final bool _printedAmendment;
 
   bool get _isRdw => _specialCode == 'RDW';
   @override
   void initState() {
     super.initState();
     final d = widget.initial;
+    _printedAmendment = Duty.hasAmendedMarker(d?.rawText ?? widget.scannedRow);
+    _amended = _printedAmendment || d?.isAmendedTurn == true;
     _date = TextEditingController(
       text: (d?.date ?? widget.date) == null
           ? ''
@@ -125,12 +129,15 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
         bookOff: end,
         rosteredMinutes: minutes,
         amendmentCode: _amendmentCode(),
-        remarks: switch (_specialCode) {
-          'ND' => 'No shift allocated — available to work',
-          'NDNA' => 'No shift allocated — not available to work',
-          'RDW' => 'Rest day working (RDW) — checked against the document',
-          _ => 'Checked against the document',
-        },
+        remarks: [
+          if (hasShift && _amended) 'Amended Turn',
+          switch (_specialCode) {
+            'ND' => 'No shift allocated — available to work',
+            'NDNA' => 'No shift allocated — not available to work',
+            'RDW' => 'Rest day working (RDW) — checked against the document',
+            _ => 'Checked against the document',
+          },
+        ].join(' · '),
         rawText: widget.initial?.rawText ?? widget.scannedRow,
         pageNumber: widget.initial?.pageNumber,
       ),
@@ -222,6 +229,15 @@ class _ScanDutyEditorState extends State<ScanDutyEditor> {
                 controller: _turn,
                 textCapitalization: TextCapitalization.characters,
                 decoration: const InputDecoration(labelText: 'Turn'),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Amended Turn'),
+                subtitle: const Text('Use only the matching STP job card'),
+                value: _amended,
+                onChanged: _printedAmendment
+                    ? null
+                    : (value) => setState(() => _amended = value ?? false),
               ),
               TextFormField(
                 controller: _on,

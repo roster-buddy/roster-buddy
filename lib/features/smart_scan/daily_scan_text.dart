@@ -181,6 +181,60 @@ class DailyScanText {
     return lines.join('\n');
   }
 
+  // The far-right Remarks cell can disappear from a perfectly readable
+  // shift. Recover only an explicit marker for the same unique printed row.
+  static String _keepAmendedTurns(
+    String text,
+    ParseResult selected,
+    Iterable<ParseResult> readings,
+  ) {
+    if (selected.identifiedDates.length != 1) return text;
+    final evidence = <String, List<Duty>>{};
+    for (final reading in readings) {
+      if (reading.identifiedDates.length != 1 ||
+          reading.identifiedDates.single != selected.identifiedDates.single) {
+        continue;
+      }
+      final byKey = <String, List<Duty>>{};
+      for (final duty in reading.duties) {
+        (byKey[_key(duty)] ??= []).add(duty);
+      }
+      for (final group in byKey.values) {
+        if (group.length == 1 && group.single.isAmendedTurn) {
+          (evidence[_key(group.single)] ??= []).add(group.single);
+        }
+      }
+    }
+    if (evidence.isEmpty) return text;
+    final lines = text.split('\n');
+    final positions = <String, List<int>>{};
+    for (var i = 0; i < lines.length; i++) {
+      final match = _namedRow.firstMatch(lines[i]);
+      if (match != null) (positions[match[2]!] ??= []).add(i);
+    }
+    for (final duty in selected.duties) {
+      final matches = evidence[_key(duty)];
+      final indexes = positions[duty.payrollNumber];
+      if (matches == null || indexes == null || indexes.length != 1 ||
+          duty.isAmendedTurn || duty.turnNumber == null ||
+          duty.bookOn == null || duty.bookOff == null || duty.depot == null ||
+          duty.driverName == null ||
+          selected.duties.where((d) => _key(d) == _key(duty)).length != 1) {
+        continue;
+      }
+      final row = lines[indexes.single];
+      if (ParserUtils.normaliseWhitespace(row) !=
+          ParserUtils.normaliseWhitespace(duty.rawText ?? '')) continue;
+      if (matches.any((d) =>
+          d.driverName != null && _samePrintedName(duty.driverName!, d.driverName!) &&
+          d.depot == duty.depot && d.amendmentCode == duty.amendmentCode &&
+          d.rosteredMinutes == duty.rosteredMinutes && _agrees(duty, d))) {
+        lines[indexes.single] = '${row.trimRight()} Amended Turn';
+      }
+    }
+    return lines.join('\n');
+  }
+
   static Future<List<String>> bestPages(
     List<SmartScanResult> pages, DocumentType type,
   ) async {
@@ -200,7 +254,7 @@ class DailyScanText {
         nativeResult = await parser.parse(pageText: [native]);
       }
       if (page.lines.isEmpty || native == rebuilt) {
-        selected.add(native);
+        selected.add(_keepAmendedTurns(native, nativeResult, retries));
         continue;
       }
       var rebuiltText = rebuilt;
@@ -289,7 +343,10 @@ class DailyScanText {
       if (complementaryRows.isNotEmpty) {
         choice = '$choice\n${complementaryRows.join('\n')}';
       }
-      selected.add(choice);
+      final combined = complementaryRows.isEmpty
+          ? choiceResult
+          : await parser.parse(pageText: [choice]);
+      selected.add(_keepAmendedTurns(choice, combined, [otherResult, ...retries]));
     }
     return selected;
   }

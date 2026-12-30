@@ -3998,17 +3998,7 @@ class _DashboardPageState extends State<_DashboardPage> {
                   child: OutlinedButton.icon(
                     onPressed: () {
                       Navigator.of(sheetContext).pop();
-
-                      Future<void>.delayed(
-                        const Duration(milliseconds: 150),
-                        () {
-                          if (!mounted) {
-                            return;
-                          }
-
-                          _showDashboardDayActions(date: date, duty: duty);
-                        },
-                      );
+                      _showDashboardDayActions(date: date, duty: duty);
                     },
                     icon: const Icon(Icons.more_horiz),
                     label: Text('More day actions'),
@@ -4488,6 +4478,7 @@ class _DashboardPageState extends State<_DashboardPage> {
   }) async {
     await showCupertinoModalPopup<void>(
       context: context,
+      useRootNavigator: false,
       builder: (BuildContext popupContext) {
         final List<Widget> actions = <Widget>[];
 
@@ -8783,6 +8774,7 @@ class _CalendarPageState extends State<_CalendarPage> {
     final _CalendarDayAction? selected =
         await showCupertinoModalPopup<_CalendarDayAction>(
           context: context,
+          useRootNavigator: false,
           builder: (BuildContext popupContext) {
             return CupertinoActionSheet(
               title: Text(_fullDate(date)),

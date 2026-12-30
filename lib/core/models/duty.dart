@@ -135,13 +135,15 @@ class Duty {
   final List<String> historyAliasKeys;
 
   static final RegExp _amendedTurn = RegExp(
-    r'\bAmended\s+Turn\b',
+    r'\bAmended\s*Turn\b',
     caseSensitive: false,
   );
 
+  static bool hasAmendedMarker(String? text) =>
+      _amendedTurn.hasMatch(text ?? '');
+
   bool get isAmendedTurn =>
-      _amendedTurn.hasMatch(rawText ?? '') ||
-      _amendedTurn.hasMatch(remarks ?? '');
+      hasAmendedMarker(rawText) || hasAmendedMarker(remarks);
 
   DutySpecialism? get recordedSpecialism {
     final firstLine = remarks?.split('\n').first.trim();
