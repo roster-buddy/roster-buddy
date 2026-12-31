@@ -1,3 +1,4 @@
+import '../annual_leave/queue_position_field.dart';
 import 'offline_day.dart';
 import 'saved_roster.dart';
 import '../pay/overtime_timesheet_section.dart';
@@ -1380,15 +1381,15 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                 void Function(void Function()) setDialogState,
               ) {
                 return AlertDialog(
+                  scrollable: true,
                   title: Text(
                     request.status == AnnualLeaveRequestStatus.abeyance
                         ? 'Update abeyance position'
                         : 'Move to abeyance',
                   ),
-                  content: TextField(
-                    controller: controller,
-                    autofocus: true,
-                    keyboardType: TextInputType.number,
+                  content: QueuePositionField(
+                    initial: controller.text,
+                    onChanged: (value) => controller.text = value,
                     decoration: InputDecoration(
                       labelText: 'Queue position',
                       hintText: 'For example 3',
@@ -4194,11 +4195,11 @@ class _DashboardPageState extends State<_DashboardPage> {
                     void Function(void Function()) setDialogState,
                   ) {
                     return AlertDialog(
+                      scrollable: true,
                       title: Text('Abeyance queue position'),
-                      content: TextField(
-                        controller: controller,
-                        keyboardType: TextInputType.number,
-                        autofocus: true,
+                      content: QueuePositionField(
+                        initial: controller.text,
+                        onChanged: (value) => controller.text = value,
                         decoration: InputDecoration(
                           labelText: 'Queue position',
                           hintText: 'For example 3',
@@ -10611,10 +10612,11 @@ class _CalendarPageState extends State<_CalendarPage> {
                               request.status ==
                                   AnnualLeaveRequestStatus.abeyance) ...[
                             const SizedBox(height: 18),
-                            TextField(
-                              controller: queueController,
+                            QueuePositionField(
+                              initial: queueController.text,
+                              onChanged: (value) => queueController.text = value,
                               enabled: !isSaving,
-                              keyboardType: TextInputType.number,
+                              autofocus: false,
                               decoration: InputDecoration(
                                 labelText:
                                     request.status ==
