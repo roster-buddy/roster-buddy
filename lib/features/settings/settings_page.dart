@@ -995,6 +995,11 @@ class _AnnualLeaveSettingsPageState extends State<AnnualLeaveSettingsPage> {
   }
 
   Widget _buildFloatingBalanceCard() {
+    final held = _requests.where((r) =>
+        r.leaveDate.year == _leaveYear &&
+        r.requestType == AnnualLeaveRequestType.floating &&
+        r.status == AnnualLeaveRequestStatus.abeyance).length;
+    final free = _remainingDays > held ? _remainingDays - held : 0;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1037,7 +1042,19 @@ class _AnnualLeaveSettingsPageState extends State<AnnualLeaveSettingsPage> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
+                if (held > 0)
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: "$free day${free == 1 ? '' : 's'} free  •  "),
+                      TextSpan(
+                        text: '$held in abeyance',
+                        style: const TextStyle(color: abeyanceAmber),
+                      ),
+                    ]),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  )
+                else Text(
                   '$_leaveYear leave year',
                   style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
                 ),
@@ -3159,7 +3176,9 @@ class _AnnualLeaveSettingsPageState extends State<AnnualLeaveSettingsPage> {
                   ),
                   title: Text(
                     inAbeyance
-                        ? 'Change abeyance position'
+                        ? (request.queuePosition == null
+                            ? 'Add abeyance position'
+                            : 'Change abeyance position')
                         : 'Move to abeyance',
                   ),
                   subtitle: Text(
@@ -3174,7 +3193,9 @@ class _AnnualLeaveSettingsPageState extends State<AnnualLeaveSettingsPage> {
                   leading: const Icon(Icons.cancel_outlined, color: leaveRed),
                   title: Text('Cancel request'),
                   subtitle: Text(
-                    'Return this floating day to your available balance.',
+                    inAbeyance
+                        ? 'Remove this request without changing your balance.'
+                        : 'Return this floating day to your available balance.',
                   ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
@@ -3615,22 +3636,83 @@ class _AnnualLeaveSettingsPageState extends State<AnnualLeaveSettingsPage> {
     DateTime leaveDate, {bool inAbeyance = false}
   ) async {
     final outcome = inAbeyance ? 'in abeyance' : 'granted';
-    final bool confirmed = await _confirmAnnualLeaveAction(
-      title: 'Record annual leave outcome?',
-      message: 'Mark ${_displayDate(leaveDate)} as $outcome?',
-      confirmLabel: inAbeyance ? 'Mark in abeyance' : 'Confirm granted',
-    );
-
-    if (!confirmed) {
-      return;
+    int? position;
+    if (inAbeyance) {
+      final form = GlobalKey<FormState>();
+      final result = await showDialog<int>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('Mark in abeyance'),
+          content: Form(
+            key: form,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(_displayDate(leaveDate)),
+              const SizedBox(height: 12),
+              const Text('What number are you in the queue?'),
+              TextFormField(
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Queue position'),
+                validator: (value) {
+                  final number = int.tryParse(value?.trim() ?? '', radix: 10);
+                  return number == null || number < 1 || number > 2147483647
+                      ? 'Enter a whole number from 1 to 2147483647.'
+                      : null;
+                },
+                onSaved: (value) => position = int.parse(value!.trim()),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(dialog, 0), child: const Text('Add later')),
+            FilledButton(
+              onPressed: () {
+                if (!form.currentState!.validate()) return;
+                form.currentState!.save();
+                Navigator.pop(dialog, position);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      if (result == null || !mounted) return;
+      position = result == 0 ? null : result;
+    } else {
+      final confirmed = await _confirmAnnualLeaveAction(
+        title: 'Record annual leave outcome?',
+        message: 'Mark ${_displayDate(leaveDate)} as granted?',
+        confirmLabel: 'Confirm granted',
+      );
+      if (!confirmed || !mounted) return;
     }
 
     try {
-      await _annualLeaveService.recordAdvanceFloatingLeaveOutcome(
+      final requestId = await _annualLeaveService.recordAdvanceFloatingLeaveOutcome(
         date: leaveDate,
         inAbeyance: inAbeyance,
       );
-
+      final queuePosition = position;
+      if (queuePosition != null) {
+        try {
+          await _annualLeaveService.markAbeyance(
+            requestId: requestId,
+            queuePosition: queuePosition,
+          );
+        } catch (_) {
+          if (!mounted) return;
+          await _load();
+          if (mounted) {
+            _showAnnualLeaveMessage(
+              'Leave marked in abeyance. Could not save the position. Tap the date under Floating leave requests to add it.',
+            );
+          }
+          return;
+        }
+      }
+      if (!mounted) return;
       await _load();
 
       if (!mounted) {

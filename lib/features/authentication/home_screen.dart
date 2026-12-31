@@ -2481,13 +2481,21 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
       );
     }
 
-    final bool isAbeyance = request.status == AnnualLeaveRequestStatus.abeyance;
-
-    final String statusText = isAbeyance
-        ? request.queuePosition == null
-              ? 'ABE'
-              : 'ABE #${request.queuePosition}'
-        : 'AL REQ';
+    if (request.status == AnnualLeaveRequestStatus.abeyance) {
+      final position = request.queuePosition;
+      return Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          dense: true,
+          leading: const Icon(Icons.hourglass_top_outlined, color: Color(0xFFF59E0B)),
+          title: Text(_dateLabel(request.leaveDate)),
+          subtitle: Text(position == null
+              ? 'Marked in abeyance'
+              : 'Marked in abeyance · Queue position #$position'),
+        ),
+      );
+    }
+    const statusText = 'AL REQ';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2515,15 +2523,13 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: isAbeyance
-                        ? const Color(0xFFF59E0B).withValues(alpha: 0.12)
-                        : leaveRed.withValues(alpha: 0.10),
+                    color: leaveRed.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     statusText,
                     style: TextStyle(
-                      color: isAbeyance ? const Color(0xFFB45309) : leaveRed,
+                      color: leaveRed,
                       fontSize: 11,
                       fontWeight: FontWeight.w900,
                     ),
@@ -2533,9 +2539,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
             ),
             const SizedBox(height: 6),
             Text(
-              isAbeyance
-                  ? 'Floating annual leave held in abeyance.'
-                  : 'Floating annual leave awaiting a decision from Rosters.',
+              'Floating annual leave awaiting a decision from Rosters.',
               style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
@@ -2554,7 +2558,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                   child: OutlinedButton.icon(
                     onPressed: () => _moveToAbeyance(request),
                     icon: const Icon(Icons.hourglass_top_outlined),
-                    label: Text(isAbeyance ? 'Update ABE' : 'Abeyance'),
+                    label: const Text('Abeyance'),
                   ),
                 ),
               ],
@@ -2780,7 +2784,7 @@ class _PendingActionsPageState extends State<_PendingActionsPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Floating leave requests, block moves and swaps awaiting action.',
+                  'Floating leave updates, block moves and swaps.',
                   style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
