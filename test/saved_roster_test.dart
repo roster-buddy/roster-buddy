@@ -4,6 +4,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:roster_buddy/features/authentication/saved_roster.dart';
 
 void main() {
+  test('offline calendar clears old Christmas BASE times but keeps a later sheet', () {
+    final duties = decodeDuties({'rows': [
+      {'date': '2028-12-25', 'turn': 'Sp', 'type': 'working',
+       'source': 'baseRoster', 'on': '16:30', 'off': '01:15'},
+      {'date': '2028-12-26', 'turn': '216', 'type': 'working',
+       'source': 'fortyEightHour', 'on': '18:25', 'off': '01:31'},
+    ]});
+    expect(duties['2028-12-25']?.baseHolidayName, 'Christmas Day');
+    expect(duties['2028-12-25']?.bookOn, isNull);
+    expect(duties['2028-12-26']?.turnNumber, '216');
+    expect(duties['2028-12-26']?.bookOn, '18:25');
+  });
+
   test('saved duties preserve turn, source and times and support older rows', () {
     final duties = decodeDuties({'rows': [
       {'date': '2026-12-28', 'turn': '211', 'type': 'working',

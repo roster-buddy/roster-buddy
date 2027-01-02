@@ -68,7 +68,7 @@ Future<void> savedDay(BuildContext context, DateTime date, Duty? duty) async {
         title: Text(MaterialLocalizations.of(ctx).formatFullDate(date)),
         content: SingleChildScrollView(child: Form(key: form, child: Column(
           mainAxisSize: MainAxisSize.min, children: [
-            Text(duty?.displayTurnLabel ?? duty?.dutyType.name ?? 'No saved duty'),
+            Text(duty?.baseHolidayName ?? duty?.displayTurnLabel ?? duty?.dutyType.name ?? 'No saved duty'),
             if (times.isNotEmpty || notes.isNotEmpty) const Text('Pending sync'),
             if (canEdit) ...[
               time('Book on', start, (v) => start = v),

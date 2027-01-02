@@ -710,8 +710,7 @@ class DutyResolver {
   static void _projectBaseRosters(
     List<Duty> duties, List<_BaseRosterCycle> cycles, DateTime start, DateTime end,
   ) {
-    if (cycles.isEmpty) return;
-    for (var date = _dateOnly(start); !date.isAfter(end);
+    for (var date = _dateOnly(start); cycles.isNotEmpty && !date.isAfter(end);
         date = DateTime(date.year, date.month, date.day + 1)) {
       for (final cycle in cycles) {
         if (date.isBefore(cycle.start)) continue;
@@ -722,6 +721,12 @@ class DutyResolver {
         if (duty != null) duties.add(duty);
         break;
       }
+    }
+
+    // Use the target date, never the repeating template date. This also
+    // covers legacy dated rows and runs before Sunday and pay calculations.
+    for (var i = 0; i < duties.length; i++) {
+      duties[i] = duties[i].withBaseHoliday();
     }
   }
 
@@ -1110,7 +1115,7 @@ class DutyResolver {
     }
 
     candidates.sort(_compareDuties);
-    return candidates.first;
+    return candidates.first.withBaseHoliday();
   }
 
   static int _compareDuties(Duty first, Duty second) {

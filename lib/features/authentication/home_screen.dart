@@ -3425,6 +3425,7 @@ class _DashboardPageState extends State<_DashboardPage> {
     final bool darkText =
         !isGrantedAnnualLeave &&
         (duty == null ||
+            duty.baseHolidayName != null ||
             duty.dutyType == DutyType.restDay ||
             duty.dutyType == DutyType.unavailable);
 
@@ -3599,6 +3600,7 @@ class _DashboardPageState extends State<_DashboardPage> {
       return Colors.white;
     }
 
+    if (duty.baseHolidayName != null) return restYellow;
     switch (duty.dutyType) {
       case DutyType.working:
       case DutyType.training:
@@ -3637,7 +3639,7 @@ class _DashboardPageState extends State<_DashboardPage> {
       case DutyType.sick:
         return 'Sick';
       case DutyType.publicHoliday:
-        return 'Holiday';
+        return duty.baseHolidayName == null ? 'Holiday' : 'Off';
       case DutyType.unavailable:
         return 'Unavail';
       case DutyType.unknown:
@@ -3711,6 +3713,7 @@ class _DashboardPageState extends State<_DashboardPage> {
       DutyType.working || DutyType.training || DutyType.medical =>
         dark ? const Color(0xFF66DF9B) : workingGreen,
       DutyType.restDay || DutyType.unavailable => restYellow,
+      DutyType.publicHoliday when duty.baseHolidayName != null => restYellow,
       DutyType.unknown => dark ? const Color(0xFF67B9FF) : railwayBlue,
       _ => dark ? const Color(0xFFFF7777) : leaveRed,
     };
@@ -5305,8 +5308,8 @@ class _DashboardPageState extends State<_DashboardPage> {
       case DutyType.publicHoliday:
         return _DutyPresentation(
           icon: Icons.celebration_outlined,
-          colour: leaveRed,
-          description: 'Public holiday',
+          colour: duty.baseHolidayName == null ? leaveRed : restYellow,
+          description: duty.baseHolidayName ?? 'Public holiday',
         );
 
       case DutyType.unavailable:
@@ -5826,7 +5829,7 @@ class _DutyHistoryEntry extends StatelessWidget {
       case DutyType.sick:
         return 'Sick';
       case DutyType.publicHoliday:
-        return 'Public holiday';
+        return duty.baseHolidayName ?? 'Public holiday';
       case DutyType.unavailable:
         return 'Unavailable';
       case DutyType.unknown:
@@ -7532,11 +7535,12 @@ class _CalendarPageState extends State<_CalendarPage> {
         ? leaveRed
         : duty == null
         ? Colors.white
-        : _colourForDuty(duty.dutyType);
+        : _colourForDuty(duty);
 
     final bool useDarkText =
         !isGrantedAnnualLeave &&
         (duty == null ||
+            duty.baseHolidayName != null ||
             duty.dutyType == DutyType.restDay ||
             duty.dutyType == DutyType.unavailable);
 
@@ -11248,8 +11252,9 @@ class _CalendarPageState extends State<_CalendarPage> {
     return match != null;
   }
 
-  Color _colourForDuty(DutyType type) {
-    switch (type) {
+  Color _colourForDuty(Duty duty) {
+    if (duty.baseHolidayName != null) return restYellow;
+    switch (duty.dutyType) {
       case DutyType.working:
       case DutyType.training:
       case DutyType.medical:
@@ -11284,7 +11289,7 @@ class _CalendarPageState extends State<_CalendarPage> {
       case DutyType.sick:
         return 'Sick';
       case DutyType.publicHoliday:
-        return 'Holiday';
+        return duty.baseHolidayName == null ? 'Holiday' : 'Off';
       case DutyType.unavailable:
         return 'Unavailable';
       case DutyType.unknown:
@@ -11307,7 +11312,7 @@ class _CalendarPageState extends State<_CalendarPage> {
       case DutyType.sick:
         return 'Sick';
       case DutyType.publicHoliday:
-        return 'Public holiday';
+        return duty.baseHolidayName ?? 'Public holiday';
       case DutyType.unavailable:
         return 'Unavailable';
       case DutyType.unknown:
@@ -12075,7 +12080,8 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
     final type = onLeave ? 'Annual leave' : duty == null ? 'No roster information' :
       duty!.dutyType.countsAsWorking ? (duty!.specialism?.label ?? (duty!.dutyType == DutyType.training ? 'Training' : duty!.dutyType == DutyType.medical ? 'Medical' : duty!.isAmendedTurn ? 'Amended turn' : 'Working')) : switch (duty!.dutyType) {
         DutyType.restDay => 'Rest day', DutyType.sick => 'Sick',
-        DutyType.publicHoliday => 'Bank holiday', DutyType.unavailable => 'Unavailable',
+        DutyType.publicHoliday => duty!.baseHolidayName ?? 'Bank holiday',
+        DutyType.unavailable => 'Unavailable',
         DutyType.annualLeave => 'Annual leave', _ => 'Review duty',
       };
     final colour = duty == null && !onLeave ? const Color(0xFF52667A) :
@@ -12084,6 +12090,7 @@ class DayShiftSummaryState extends State<DayShiftSummary> {
       switch (duty!.dutyType) {
         DutyType.working || DutyType.training || DutyType.medical => isDark ? const Color(0xFF66BB6A) : const Color(0xFF2E7D32),
         DutyType.restDay || DutyType.unavailable => const Color(0xFFB88700),
+        DutyType.publicHoliday when duty!.baseHolidayName != null => const Color(0xFFB88700),
         DutyType.sick || DutyType.publicHoliday => const Color(0xFFD64545),
         _ => const Color(0xFF1769AA),
       };

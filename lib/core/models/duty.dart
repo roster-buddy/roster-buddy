@@ -59,6 +59,40 @@ class Duty {
   final RosterSource source;
   final DutyType dutyType;
 
+  String? get _baseClosure {
+    if (source != RosterSource.baseRoster || date.month != 12) return null;
+    return switch (date.day) {
+      25 => 'Christmas Day',
+      26 => 'Boxing Day',
+      _ => null,
+    };
+  }
+
+  String? get baseHolidayName =>
+      dutyType == DutyType.publicHoliday ? _baseClosure : null;
+
+  /// Apply only to a dated BASE shift. Actual rest days keep their RD status.
+  Duty withBaseHoliday() {
+    final holiday = _baseClosure;
+    if (holiday == null || !dutyType.countsAsWorking) return this;
+
+    // A new duty clears the shift, including times, minutes and job-card flags.
+    return Duty(
+      date: date,
+      source: source,
+      dutyType: DutyType.publicHoliday,
+      remarks: holiday,
+      driverNumber: driverNumber,
+      payrollNumber: payrollNumber,
+      driverName: driverName,
+      depot: depot,
+      pageNumber: pageNumber,
+      historyKey: historyKey,
+      sourceDocumentId: sourceDocumentId,
+      historyAliasKeys: historyAliasKeys,
+    );
+  }
+
   /// Numeric roster turn, such as 201.
   ///
   /// Prefixes such as WO are removed before storage.

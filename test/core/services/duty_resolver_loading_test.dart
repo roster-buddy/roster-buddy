@@ -129,6 +129,22 @@ void main() {
       expect(allocations['2026-11-25']?.historyKey, 'sheet:good-copy:2026-11-25');
       expect(allocations['2026-11-25']?.sourceDocumentId, 'good-original-sheet');
       expect(allocations['2026-11-25']?.copyWith().sourceDocumentId, 'good-original-sheet');
+
+      // The weekly Tue/Wed turns fall on Christmas and Boxing Day in 2029.
+      // Check the projected dates, the pay baseline and the following cycle.
+      final resolver = DutyResolver(supabase: client);
+      final winter = await resolver.getResolvedDutiesForRange(
+        DateTime(2029, 12, 25), DateTime(2030, 1, 2),
+        onRosterVersions: (base, allocated) { baselines = base; },
+      );
+      for (final day in [25, 26]) {
+        final key = '2029-12-$day';
+        expect(winter[key]?.dutyType.name, 'publicHoliday');
+        expect(baselines[key]?.dutyType.name, 'publicHoliday');
+        expect(baselines[key]?.rosteredMinutes, isNull);
+      }
+      expect(winter['2030-01-01']?.turnNumber, 'Sp');
+      expect(winter['2030-01-02']?.turnNumber, '225');
     } finally {
       if (!release.isCompleted) release.complete();
       await client.dispose();

@@ -30,7 +30,7 @@ Map<String, Duty> decodeDuties(Map<String, dynamic> data) {
       bookOn: row['on'], bookOff: row['off'],
       amendmentCode: row['code'], rosteredMinutes: row['minutes'],
       remarks: row['flags'], rawText: row['amended'] == true ? 'Amended Turn' : null,
-    );
+    ).withBaseHoliday();
   }
   return result;
 }

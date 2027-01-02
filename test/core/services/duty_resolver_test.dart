@@ -71,6 +71,55 @@ void main() {
       );
     }
 
+    test('Christmas closures replace BASE shifts only on the two calendar dates', () {
+      final resolver = DutyResolver();
+      for (final year in [2027, 2028, 2029, 2033]) {
+        for (final day in [25, 26]) {
+          final base = Duty(
+            date: DateTime(year, 12, day),
+            source: RosterSource.baseRoster,
+            dutyType: DutyType.working,
+            turnNumber: day == 25 ? 'Sp' : '216',
+            bookOn: day == 25 ? '16:30' : '18:25',
+            bookOff: day == 25 ? '01:15' : '01:31',
+            rosteredMinutes: day == 25 ? 525 : 426,
+            historyKey: 'printed-base',
+            driverNumber: '3524',
+          );
+          final holiday = resolver.resolve([base])!;
+          expect(holiday.baseHolidayName, day == 25 ? 'Christmas Day' : 'Boxing Day');
+          expect(holiday.dutyType, DutyType.publicHoliday);
+          expect(holiday.dutyType.countsAsWorking, isFalse);
+          expect(holiday.turnNumber, isNull);
+          expect(holiday.bookOn, isNull);
+          expect(holiday.bookOff, isNull);
+          expect(holiday.rosteredMinutes, isNull);
+          expect(holiday.historyKey, base.historyKey);
+          expect(holiday.driverNumber, base.driverNumber);
+          expect(holiday.source, RosterSource.baseRoster);
+          for (final source in [
+            RosterSource.tenDay, RosterSource.sevenDay, RosterSource.fortyEightHour,
+            RosterSource.manual,
+          ]) {
+            final shift = base.copyWith(source: source);
+            expect(resolver.resolve([base, shift]), same(shift));
+          }
+          final leave = base.copyWith(
+            source: RosterSource.annualLeave, dutyType: DutyType.annualLeave,
+          );
+          expect(resolver.resolve([base, leave]), same(leave));
+          final rest = base.copyWith(dutyType: DutyType.restDay);
+          expect(resolver.resolve([rest]), same(rest));
+        }
+      }
+      for (final other in [
+        DateTime(2028, 12, 24), DateTime(2028, 12, 27), DateTime(2028, 11, 25),
+      ]) {
+        final shift = duty(source: RosterSource.baseRoster).copyWith(date: other);
+        expect(resolver.resolve([shift]), same(shift));
+      }
+    });
+
     test('returns null when there are no duties', () {
       final resolver = DutyResolver();
 
